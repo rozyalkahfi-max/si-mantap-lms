@@ -21,19 +21,19 @@ import {
 const STORAGE_KEY_PREFIX = 'SIMANTAP_LMS_';
 
 export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
-  schoolName: 'SMP Negeri 1 Mantap Unggulan',
-  npsn: '20261945',
-  accreditation: 'A (Unggul)',
+  schoolName: 'Portal Akademik Sekolah',
+  npsn: '',
+  accreditation: '',
   appName: 'SI MANTAP LMS',
-  appSubtitle: 'Sistem Informasi Manajemen Absensi & Nilai Pembelajaran Terintegrasi Antar Pelajar',
-  address: 'Jl. Pendidikan Karakter Bangsa No. 45, Kompleks Pendidikan Terpadu, Jakarta',
-  phone: '(021) 7890-1234',
-  email: 'info@smpn1mantap.sch.id',
-  website: 'https://smpn1mantap.sch.id',
+  appSubtitle: 'Sistem Informasi Manajemen Absensi, Penilaian, dan Pembinaan Siswa Terpadu',
+  address: '',
+  phone: '',
+  email: '',
+  website: '',
   activeAcademicYear: '2026/2027',
   activeSemester: 'Ganjil',
-  principalName: 'Dr. H. Mulyono, M.Pd',
-  principalNip: '19720415 199803 1 004',
+  principalName: '',
+  principalNip: '',
   logoSchoolUrl: '',
   logoAppUrl: '',
 };
@@ -781,13 +781,11 @@ export class SchoolStorage {
     this.setItem('subjects', subjects);
   }
 
-  // Teachers (Only Admin by default)
+  // Teachers (Clean empty start — Admin imports/inputs teachers)
   static getTeachers(): Teacher[] {
     const existing = this.getItem<Teacher[] | null>('teachers', null);
-    if (existing && existing.length > 0) return existing;
-    const initial = [ADMIN_TEACHER];
-    this.saveTeachers(initial);
-    return initial;
+    if (existing && Array.isArray(existing)) return existing;
+    return [];
   }
   static saveTeachers(teachers: Teacher[]): void {
     this.setItem('teachers', teachers);
@@ -890,12 +888,11 @@ export class SchoolStorage {
     this.setItem('violations', violations);
   }
 
-  // Violation Rules (Kategori Poin Pelanggaran)
+  // Violation Rules (Clean empty start — Admin configures or loads template)
   static getViolationRules(): ViolationRule[] {
     const existing = this.getItem<ViolationRule[] | null>('violation_rules', null);
-    if (existing && existing.length > 0) return existing;
-    this.saveViolationRules(DEFAULT_VIOLATION_RULES);
-    return DEFAULT_VIOLATION_RULES;
+    if (existing && Array.isArray(existing)) return existing;
+    return [];
   }
   static saveViolationRules(rules: ViolationRule[]): void {
     this.setItem('violation_rules', rules);
@@ -948,19 +945,9 @@ export class SchoolStorage {
     this.setItem('bk_assignments', assignments);
   }
 
-  // Activity Logs
+  // Activity Logs (Clean empty start)
   static getActivityLogs(): ActivityLog[] {
-    return this.getItem<ActivityLog[]>('activity_logs', [
-      {
-        id: 'LOG001',
-        timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-        userName: 'Admin Operator IT',
-        userRole: 'admin_operator',
-        action: 'Inisialisasi Sistem Bersih',
-        category: 'Master',
-        details: 'Basis data disiapkan dalam keadaan bersih tanpa data dummy, siap untuk import data demo pengguna.',
-      },
-    ]);
+    return this.getItem<ActivityLog[]>('activity_logs', []);
   }
   static saveActivityLogs(logs: ActivityLog[]): void {
     this.setItem('activity_logs', logs);
@@ -981,15 +968,15 @@ export class SchoolStorage {
     this.saveActivityLogs(logs);
   }
 
-  // Pre-configured User Accounts (Only Admin by default)
+  // User Accounts (Clean empty start — primary Admin authenticates via Supabase Auth)
   static getDefaultUsers(): UserAccount[] {
-    return [ADMIN_USER];
+    return [];
   }
 
-  // Clear all operational data except Admin user
+  // Clear all operational data cleanly (primary Admin remains in Supabase Auth)
   static clearAllDataExceptAdmin(): void {
     try {
-      this.setItem('teachers', [ADMIN_TEACHER]);
+      this.setItem('teachers', []);
       this.setItem('students', []);
       this.setItem('classes', []);
       this.setItem('subjects', []);
@@ -997,24 +984,14 @@ export class SchoolStorage {
       this.setItem('attendance_sessions', []);
       this.setItem('grades', []);
       this.setItem('violations', []);
+      this.setItem('violation_rules', []);
       this.setItem('counseling', []);
       this.setItem('attitudes', []);
       this.setItem('daily_scores', []);
       this.setItem('notifications', []);
       this.setItem('bk_assignments', []);
-      this.setItem('activity_logs', [
-        {
-          id: `LOG_${Date.now()}`,
-          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-          userName: 'Admin Operator IT',
-          userRole: 'admin_operator',
-          action: 'Pengosongan Data',
-          category: 'Master',
-          details: 'Seluruh data operasional dikosongkan. Hanya akun admin yang dipertahankan untuk uji coba import.',
-        },
-      ]);
-      localStorage.setItem('SIMANTAP_LMS_users', JSON.stringify([ADMIN_USER]));
-      localStorage.setItem('SIMANTAP_LMS_currentUser', JSON.stringify(ADMIN_USER));
+      this.setItem('activity_logs', []);
+      localStorage.setItem('SIMANTAP_LMS_users', JSON.stringify([]));
       localStorage.setItem('SIMANTAP_DATA_CLEARED_V2', 'true');
       localStorage.setItem('SIMANTAP_DATA_PRESERVED_LOCK', 'true');
     } catch (e) {

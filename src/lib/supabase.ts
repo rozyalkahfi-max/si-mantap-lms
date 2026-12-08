@@ -28,11 +28,32 @@ export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
-        persistSession: false,
-        autoRefreshToken: false,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
       },
     })
   : null;
+
+const PASSWORD_SALT = 'simantap_lms_v1::';
+
+export const hashAccountPassword = async (plainPassword: string): Promise<string> => {
+  const input = `${PASSWORD_SALT}${plainPassword}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Deterministic fallback if SubtleCrypto is unavailable in non-secure context
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+};
 
 const CLIENT_INSTANCE_ID = `cli_${Math.random().toString(36).slice(2, 10)}`;
 

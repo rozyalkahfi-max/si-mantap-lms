@@ -731,7 +731,7 @@ export const ExcelImportView: React.FC = () => {
                   setValidationResult(null);
                   setFile(null);
                   setImportErrorMessage(null);
-                  setImportSuccessMessage('Data berhasil dikosongkan. Basis data kini siap untuk import data demo baru.');
+                  setImportSuccessMessage('Data operasional berhasil dikosongkan. Sistem siap untuk import data baru.');
                   setIsResetConfirmOpen(false);
                 }}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"

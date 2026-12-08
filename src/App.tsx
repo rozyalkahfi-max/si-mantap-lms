@@ -36,7 +36,7 @@ import { PortalSelectionModal } from './components/common/PortalSelectionModal';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 
 const MainLayout: React.FC = () => {
-  const { currentUser, activeRole, showPortalSelector, setShowPortalSelector } = useAuth();
+  const { currentUser, activeRole, isAuthInitializing, showPortalSelector, setShowPortalSelector } = useAuth();
 
   // Pick default menu based on role
   const getDefaultMenuForRole = (role: string) => {
@@ -63,6 +63,17 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     setCurrentMenu(getDefaultMenuForRole(activeRole));
   }, [activeRole]);
+
+  if (isAuthInitializing) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3 text-slate-300">
+          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+          <p className="text-xs font-medium tracking-wide">Memuat portal...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return <LoginView />;

@@ -20,7 +20,7 @@ import {
   BKAssignment,
   BKImportRow,
 } from '../types';
-import { SchoolStorage, CLASS_IDS, ADMIN_TEACHER, isTeacherBK, sanitizeScheduleItem, FullBackupPayload } from '../utils/storage';
+import { SchoolStorage, CLASS_IDS, isTeacherBK, sanitizeScheduleItem, FullBackupPayload } from '../utils/storage';
 import { useAuth } from './AuthContext';
 import {
   isSupabaseConfigured,
@@ -273,9 +273,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           break;
         case 'teachers':
           if (Array.isArray(payload)) {
-            const list = payload as Teacher[];
-            const hasAdmin = list.some((t) => t.username === 'admin' || t.role === 'admin_operator');
-            setTeachers(hasAdmin ? list : [ADMIN_TEACHER, ...list]);
+            setTeachers(payload as Teacher[]);
           }
           break;
         case 'classes':
@@ -351,11 +349,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const cloudVal = cloudCollections[key];
           const localVal = localSnap[key];
 
-          if (hasNonEmptyCloudPayload(key, cloudVal)) {
+          if (key === 'settings') {
+            if (hasNonEmptyCloudPayload('settings', cloudVal)) {
+              markCollectionSynced('settings', cloudVal);
+              applyRemoteCollection('settings', cloudVal);
+            } else {
+              markCollectionSynced('settings', localVal);
+            }
+          } else if (Array.isArray(cloudVal)) {
             markCollectionSynced(key, cloudVal);
             applyRemoteCollection(key, cloudVal);
-          } else if (hasNonEmptyCloudPayload(key, localVal)) {
-            scheduleCollectionSync(key, localVal, 'system', true);
           } else {
             markCollectionSynced(key, localVal);
           }
@@ -781,9 +784,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteAllTeachers = () => {
-    const removableCount = teachers.filter((t) => t.role !== 'admin_operator' && t.username !== 'admin').length;
-    setTeachers((prev) => prev.filter((t) => t.role === 'admin_operator' || t.username === 'admin'));
-    logAction('Hapus Seluruh Data Guru', 'Master', `Menghapus seluruh data guru (${removableCount} tenaga pendidik; akun Admin tetap dilindungi).`);
+    const removableCount = teachers.length;
+    setTeachers([]);
+    logAction('Hapus Seluruh Data Guru', 'Master', `Menghapus seluruh data guru (${removableCount} tenaga pendidik).`);
   };
 
   const resetDefaultTeachers = () => {
@@ -835,18 +838,21 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         existingMap.set(lowerUser, newT);
         added++;
 
-        // Auto-create user account
-        createUser({
-          username: newT.username,
-          name: newT.name,
-          role: newT.role,
-          availableRoles: newT.role === 'wali_kelas' ? ['guru_mapel', 'wali_kelas'] : [newT.role],
-          classId: newT.classId,
-          teacherCode: newT.teacherCode,
-          subject: newT.subject,
-          isActive: true,
-          email: newT.email,
-        });
+        // Auto-create user account with hashed initial password from Excel row
+        createUser(
+          {
+            username: newT.username,
+            name: newT.name,
+            role: newT.role,
+            availableRoles: newT.role === 'wali_kelas' ? ['guru_mapel', 'wali_kelas'] : [newT.role],
+            classId: newT.classId,
+            teacherCode: newT.teacherCode,
+            subject: newT.subject,
+            isActive: true,
+            email: newT.email,
+          },
+          row.password || undefined
+        );
       }
     });
 
@@ -919,16 +925,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       } else {
         // Create new account if didn't exist
-        createUser({
-          username: row.username,
-          name: teacherName,
-          role: 'wali_kelas',
-          availableRoles: ['guru_mapel', 'wali_kelas'],
-          classId: targetClass,
-          teacherCode: targetClass ? `W_${targetClass}` : undefined,
-          isActive: true,
-          email: `${row.username}@smpn1mantap.sch.id`,
-        });
+        createUser(
+          {
+            username: row.username,
+            name: teacherName,
+            role: 'wali_kelas',
+            availableRoles: ['guru_mapel', 'wali_kelas'],
+            classId: targetClass,
+            teacherCode: targetClass ? `W_${targetClass}` : undefined,
+            isActive: true,
+            email: `${row.username}@smpn1mantap.sch.id`,
+          },
+          row.password || undefined
+        );
         added++;
       }
     });
@@ -2137,20 +2146,21 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const clearAllExceptAdmin = () => {
     SchoolStorage.clearAllDataExceptAdmin();
     setStudents([]);
-    setTeachers([ADMIN_TEACHER]);
+    setTeachers([]);
     setClasses([]);
     setSubjects([]);
     setSchedules([]);
     setAttendanceSessions([]);
     setGrades([]);
     setViolations([]);
+    setViolationRules([]);
     setDailyScores([]);
     setCounselingRecords([]);
     setBkAssignments([]);
     setAttitudes([]);
     setNotifications([]);
     replaceAllUsers([]);
-    setActivityLogs(SchoolStorage.getActivityLogs());
+    setActivityLogs([]);
   };
 
   return (

@@ -14,6 +14,9 @@ export interface UserAccount {
   avatar?: string;
   isActive: boolean;
   lastLogin?: string;
+  passwordHash?: string;
+  password?: string;
+  authProvider?: 'supabase' | 'local';
 }
 
 export interface Student {

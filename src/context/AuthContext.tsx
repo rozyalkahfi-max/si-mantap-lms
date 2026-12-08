@@ -1,27 +1,30 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { UserAccount, UserRole } from '../types';
-import { SchoolStorage, ADMIN_USER } from '../utils/storage';
+import { UserAccount, UserRole, Teacher } from '../types';
+import { SchoolStorage } from '../utils/storage';
 import {
+  supabase,
   isSupabaseConfigured,
   fetchSingleSchoolCollection,
-  hasNonEmptyCloudPayload,
   markCollectionSynced,
   scheduleCollectionSync,
   subscribeToSchoolStore,
+  hashAccountPassword,
 } from '../lib/supabase';
 
 interface AuthContextType {
   currentUser: UserAccount | null;
   activeRole: UserRole;
   allUsers: UserAccount[];
-  login: (username: string, password?: string) => { success: boolean; message?: string };
-  logout: () => void;
+  isAuthInitializing: boolean;
+  login: (identifier: string, password: string) => Promise<{ success: boolean; message?: string }>;
+  logout: () => Promise<void>;
   switchRole: (role: UserRole) => void;
   updateUser: (id: string, updates: Partial<UserAccount>) => void;
-  createUser: (user: Omit<UserAccount, 'id'>) => void;
+  createUser: (user: Omit<UserAccount, 'id'>, plainPassword?: string) => void;
+  setUserPassword: (id: string, plainPassword: string) => Promise<void>;
   deleteUser: (id: string) => void;
   replaceAllUsers: (users: UserAccount[]) => void;
-  resetPassword: (id: string) => string;
+  resetPassword: (id: string) => Promise<string>;
   showPortalSelector: boolean;
   setShowPortalSelector: (val: boolean) => void;
   selectPortalRole: (role: UserRole) => void;
@@ -29,35 +32,230 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const detectTeacherRoles = (matchedTeacher: Teacher) => {
+  const allClasses = SchoolStorage.getClasses();
+  const matchedHomeroomClass = allClasses.find(
+    (c) =>
+      (matchedTeacher.teacherCode &&
+        c.homeroomTeacherId?.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()) ||
+      c.homeroomTeacherId?.toLowerCase() === matchedTeacher.username.toLowerCase() ||
+      c.homeroomTeacherName?.toLowerCase().trim() === matchedTeacher.name.toLowerCase().trim()
+  );
+
+  const detectedClassId = matchedTeacher.classId || matchedHomeroomClass?.classId;
+  const detectedTeacherCode = matchedTeacher.teacherCode;
+  const detectedSubject = matchedTeacher.subject;
+
+  let detectedRoles: UserRole[] = [];
+
+  const isBk =
+    matchedTeacher.role === 'guru_bk' ||
+    matchedTeacher.subject.toLowerCase().includes('konseling') ||
+    matchedTeacher.subject.toLowerCase().includes('bimbingan') ||
+    matchedTeacher.subject.toLowerCase().trim() === 'bk';
+  if (isBk) detectedRoles.push('guru_bk');
+
+  const isWalas = !!detectedClassId || matchedTeacher.role === 'wali_kelas';
+  if (isWalas) detectedRoles.push('wali_kelas');
+
+  const allSchedules = SchoolStorage.getSchedules();
+  const hasTeachingSchedules = allSchedules.some(
+    (s) =>
+      (matchedTeacher.teacherCode &&
+        s.teacherCode.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()) ||
+      s.teacherName.toLowerCase().includes(matchedTeacher.name.toLowerCase())
+  );
+
+  const cleanSub = (matchedTeacher.subject || '').toLowerCase().trim();
+  const isPureBkSubject =
+    cleanSub === 'bimbingan konseling' ||
+    cleanSub === 'bimbingan & konseling' ||
+    cleanSub === 'bk' ||
+    cleanSub === 'konseling' ||
+    cleanSub === 'konselor' ||
+    cleanSub === 'guru bk';
+
+  const hasAdditionalTeachingSubject =
+    matchedTeacher.subject &&
+    !isPureBkSubject &&
+    !cleanSub.startsWith('operator') &&
+    !cleanSub.startsWith('manajemen') &&
+    (cleanSub.includes('&') ||
+      cleanSub.includes('prakarya') ||
+      cleanSub.includes('ipa') ||
+      cleanSub.includes('ips') ||
+      cleanSub.includes('matematika') ||
+      cleanSub.includes('bahasa') ||
+      cleanSub.includes('informatika') ||
+      cleanSub.includes('seni') ||
+      cleanSub.includes('pjok') ||
+      cleanSub.includes('penjas') ||
+      cleanSub.includes('agama') ||
+      cleanSub.includes('ppkn'));
+
+  if (isBk) {
+    if (hasTeachingSchedules || hasAdditionalTeachingSubject || matchedTeacher.role === 'guru_mapel') {
+      if (!detectedRoles.includes('guru_mapel')) {
+        detectedRoles.push('guru_mapel');
+      }
+    }
+  } else {
+    const isMapel =
+      matchedTeacher.role === 'guru_mapel' ||
+      (matchedTeacher.subject &&
+        !cleanSub.startsWith('operator') &&
+        !cleanSub.startsWith('manajemen'));
+    if (isMapel && !detectedRoles.includes('guru_mapel')) {
+      detectedRoles.push('guru_mapel');
+    }
+  }
+
+  if (matchedTeacher.role === 'admin_operator') detectedRoles = ['admin_operator'];
+  if (matchedTeacher.role === 'kepala_sekolah') detectedRoles = ['kepala_sekolah'];
+
+  return {
+    detectedRoles: detectedRoles.length > 0 ? detectedRoles : [matchedTeacher.role],
+    detectedClassId,
+    detectedTeacherCode,
+    detectedSubject,
+  };
+};
+
+const stripSensitiveFields = (user: UserAccount): UserAccount => {
+  const { password: _p, passwordHash: _h, ...safe } = user;
+  return safe;
+};
+
+const buildSupabaseAccount = (
+  supaUser: { id: string; email?: string; user_metadata?: Record<string, unknown> },
+  teachersList: Teacher[]
+): UserAccount => {
+  const email = (supaUser.email || '').trim().toLowerCase();
+  const metaName =
+    (typeof supaUser.user_metadata?.full_name === 'string' && supaUser.user_metadata.full_name.trim()) ||
+    (typeof supaUser.user_metadata?.name === 'string' && supaUser.user_metadata.name.trim()) ||
+    '';
+  const metaRole =
+    typeof supaUser.user_metadata?.role === 'string' ? supaUser.user_metadata.role : '';
+
+  // Check if this Supabase user matches a registered non-admin teacher by email
+  const matchedTeacher = email
+    ? teachersList.find(
+        (t) =>
+          t.role !== 'admin_operator' &&
+          t.email &&
+          t.email.trim().toLowerCase() === email
+      )
+    : undefined;
+
+  if (matchedTeacher && metaRole !== 'admin_operator') {
+    const { detectedRoles, detectedClassId, detectedTeacherCode, detectedSubject } =
+      detectTeacherRoles(matchedTeacher);
+    return {
+      id: supaUser.id,
+      username: matchedTeacher.username || email,
+      email,
+      name: matchedTeacher.name || metaName || email,
+      role: detectedRoles[0] || matchedTeacher.role,
+      availableRoles: detectedRoles,
+      classId: detectedClassId,
+      teacherCode: detectedTeacherCode,
+      subject: detectedSubject,
+      isActive: matchedTeacher.status === 'Aktif',
+      authProvider: 'supabase',
+      lastLogin: new Date().toISOString(),
+    };
+  }
+
+  // Primary Supabase Auth account operates as Admin Operator
+  return {
+    id: supaUser.id,
+    username: email || 'admin',
+    email,
+    name: metaName || 'Admin Operator',
+    role: 'admin_operator',
+    availableRoles: ['admin_operator'],
+    isActive: true,
+    authProvider: 'supabase',
+    lastLogin: new Date().toISOString(),
+  };
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [allUsers, setAllUsers] = useState<UserAccount[]>(() => {
     try {
       const saved = localStorage.getItem('SIMANTAP_LMS_users');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
     } catch {}
-    return [ADMIN_USER];
+    return [];
   });
 
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
-    try {
-      const savedUser = localStorage.getItem('SIMANTAP_LMS_currentUser');
-      if (savedUser) return JSON.parse(savedUser);
-    } catch {}
-    return ADMIN_USER;
-  });
-
-  const [activeRole, setActiveRole] = useState<UserRole>(() => {
-    if (currentUser) {
-      return currentUser.role;
-    }
-    return 'admin_operator';
-  });
-
+  // Never auto-login; require explicit authentication or valid active Supabase session
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [activeRole, setActiveRole] = useState<UserRole>('admin_operator');
+  const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(isSupabaseConfigured);
   const [showPortalSelector, setShowPortalSelector] = useState<boolean>(false);
+
   const cloudUsersReadyRef = useRef<boolean>(false);
   const initialUsersRef = useRef<UserAccount[]>(allUsers);
 
-  // Hydrate users from Supabase & listen for realtime updates across devices
+  // Clean up any legacy unauthenticated localStorage session entry from older builds
+  useEffect(() => {
+    try {
+      localStorage.removeItem('SIMANTAP_LMS_currentUser');
+    } catch {}
+  }, []);
+
+  // Restore active Supabase Auth session on mount and subscribe to sign-out events
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setIsAuthInitializing(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!cancelled && data.session?.user) {
+          const account = buildSupabaseAccount(data.session.user, SchoolStorage.getTeachers());
+          if (account.isActive) {
+            setCurrentUser(account);
+            setActiveRole(account.availableRoles[0] || account.role);
+          }
+        }
+      } catch (err) {
+        console.error('[Supabase Auth] Gagal memeriksa sesi:', err);
+      } finally {
+        if (!cancelled) {
+          setIsAuthInitializing(false);
+        }
+      }
+    })();
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        setCurrentUser((prev) => (prev?.authProvider === 'supabase' ? null : prev));
+        setShowPortalSelector(false);
+      } else if (event === 'TOKEN_REFRESHED' && session?.user) {
+        setCurrentUser((prev) =>
+          prev?.authProvider === 'supabase'
+            ? { ...prev, email: session.user.email || prev.email }
+            : prev
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Hydrate school user accounts from Supabase & listen for realtime updates across devices
   useEffect(() => {
     if (!isSupabaseConfigured) {
       cloudUsersReadyRef.current = true;
@@ -69,21 +267,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const cloudUsers = await fetchSingleSchoolCollection('users');
       if (cancelled) return;
 
-      if (hasNonEmptyCloudPayload('users', cloudUsers) && Array.isArray(cloudUsers)) {
+      if (Array.isArray(cloudUsers)) {
         const typedUsers = cloudUsers as UserAccount[];
-        const hasAdmin = typedUsers.some((u) => u.username === 'admin');
-        const normalized = hasAdmin ? typedUsers : [ADMIN_USER, ...typedUsers];
-        markCollectionSynced('users', normalized);
-        setAllUsers(normalized);
+        markCollectionSynced('users', typedUsers);
+        setAllUsers(typedUsers);
         setCurrentUser((prev) => {
-          if (!prev) return prev;
-          const updatedSelf = normalized.find(
+          if (!prev || prev.authProvider === 'supabase') return prev;
+          const updatedSelf = typedUsers.find(
             (u) => u.id === prev.id || u.username.toLowerCase() === prev.username.toLowerCase()
           );
-          return updatedSelf ? { ...prev, ...updatedSelf } : prev;
+          return updatedSelf ? stripSensitiveFields({ ...prev, ...updatedSelf }) : prev;
         });
       } else {
-        scheduleCollectionSync('users', initialUsersRef.current, 'system', true);
+        markCollectionSynced('users', initialUsersRef.current);
       }
       cloudUsersReadyRef.current = true;
     })();
@@ -91,16 +287,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key !== 'users' || !Array.isArray(payload)) return;
       const typedUsers = payload as UserAccount[];
-      const hasAdmin = typedUsers.some((u) => u.username === 'admin');
-      const normalized = hasAdmin ? typedUsers : [ADMIN_USER, ...typedUsers];
-      markCollectionSynced('users', normalized);
-      setAllUsers(normalized);
+      markCollectionSynced('users', typedUsers);
+      setAllUsers(typedUsers);
       setCurrentUser((prev) => {
-        if (!prev) return prev;
-        const updatedSelf = normalized.find(
+        if (!prev || prev.authProvider === 'supabase') return prev;
+        const updatedSelf = typedUsers.find(
           (u) => u.id === prev.id || u.username.toLowerCase() === prev.username.toLowerCase()
         );
-        return updatedSelf ? { ...prev, ...updatedSelf } : prev;
+        return updatedSelf ? stripSensitiveFields({ ...prev, ...updatedSelf }) : prev;
       });
     });
 
@@ -122,181 +316,122 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [allUsers]);
 
   useEffect(() => {
-    try {
-      if (currentUser) {
-        localStorage.setItem('SIMANTAP_LMS_currentUser', JSON.stringify(currentUser));
-        if (!currentUser.availableRoles.includes(activeRole)) {
-          setActiveRole(currentUser.role || currentUser.availableRoles[0]);
-        }
-      } else {
-        localStorage.removeItem('SIMANTAP_LMS_currentUser');
-      }
-    } catch (e) {
-      console.error(e);
+    if (currentUser && !currentUser.availableRoles.includes(activeRole)) {
+      setActiveRole(currentUser.role || currentUser.availableRoles[0]);
     }
   }, [currentUser, activeRole]);
 
-  const login = (username: string, _password?: string) => {
-    let trimmed = username.trim().toLowerCase();
+  const login = async (
+    identifier: string,
+    password: string
+  ): Promise<{ success: boolean; message?: string }> => {
+    const trimmed = identifier.trim().toLowerCase();
+    const rawPassword = (password || '').trim();
 
-    // Dedicated handler for Admin Operator testing account
-    if (trimmed === 'admin') {
-      if (_password && _password !== 'admin123') {
-        return { success: false, message: 'Password salah untuk akun admin. Password yang benar: admin123' };
-      }
-      const adminAcc: UserAccount = {
-        ...ADMIN_USER,
-        lastLogin: new Date().toISOString(),
-      };
-      setCurrentUser(adminAcc);
-      setActiveRole('admin_operator');
-      setShowPortalSelector(false);
-      localStorage.setItem('SIMANTAP_LMS_currentUser', JSON.stringify(adminAcc));
-      SchoolStorage.logActivity(
-        adminAcc.name,
-        adminAcc.role,
-        'Login Berhasil',
-        'Master',
-        'Admin berhasil masuk ke sistem dengan password admin123.'
-      );
-      return { success: true };
+    if (!trimmed || !rawPassword) {
+      return { success: false, message: 'Email/username dan kata sandi wajib diisi.' };
     }
 
-    // Alias handler for quick login 'kepsek'
-    if (trimmed === 'kepsek') {
-      const teachersList = SchoolStorage.getTeachers();
-      const kepsekTeacher = teachersList.find((t) => t.role === 'kepala_sekolah') || teachersList.find((t) => t.username.includes('kepsek'));
-      if (kepsekTeacher) {
-        trimmed = kepsekTeacher.username.toLowerCase();
+    // 1. Primary Authentication via Supabase Auth (for Admin & any Supabase Auth email account)
+    if (isSupabaseConfigured && supabase && trimmed.includes('@')) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: trimmed,
+        password: rawPassword,
+      });
+
+      if (!error && data.user) {
+        const account = buildSupabaseAccount(data.user, SchoolStorage.getTeachers());
+        if (!account.isActive) {
+          await supabase.auth.signOut();
+          return {
+            success: false,
+            message: 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator Sekolah.',
+          };
+        }
+
+        const hasMultiRole = account.availableRoles.length > 1;
+        setCurrentUser(account);
+        setActiveRole(account.availableRoles[0] || account.role);
+        setShowPortalSelector(hasMultiRole);
+
+        SchoolStorage.logActivity(
+          account.name,
+          account.role,
+          'Login Berhasil',
+          'Master',
+          `Pengguna ${account.email || account.username} berhasil masuk ke sistem.`
+        );
+        return { success: true };
       }
     }
 
-    let user = allUsers.find(
-      (u) => u.username.toLowerCase() === trimmed || (u.email && u.email.toLowerCase() === trimmed)
+    // 2. School Staff Authentication (accounts created/imported by Admin in school_app_store)
+    let latestUsers = allUsers;
+    if (isSupabaseConfigured && latestUsers.length === 0) {
+      const fetched = await fetchSingleSchoolCollection('users');
+      if (Array.isArray(fetched) && fetched.length > 0) {
+        latestUsers = fetched as UserAccount[];
+        markCollectionSynced('users', latestUsers);
+        setAllUsers(latestUsers);
+      }
+    }
+
+    let user = latestUsers.find(
+      (u) =>
+        u.username.toLowerCase() === trimmed ||
+        (u.email && u.email.toLowerCase() === trimmed)
     );
 
-    // If not found in allUsers, check if exists in teachers master
     const teachers = SchoolStorage.getTeachers();
     const matchedTeacher = teachers.find(
-      (t) => t.username.toLowerCase() === trimmed || (t.email && t.email.toLowerCase() === trimmed)
+      (t) =>
+        t.username.toLowerCase() === trimmed ||
+        (t.email && t.email.toLowerCase() === trimmed)
     );
 
     if (!user && !matchedTeacher) {
-      return { success: false, message: 'Username atau email tidak terdaftar dalam sistem.' };
+      return {
+        success: false,
+        message: 'Email/username atau kata sandi salah. Silakan periksa kembali.',
+      };
     }
 
-    // Dynamic role calculation based on master teacher data per rules:
-    // - BK who also teaches -> has guru_mapel and guru_bk
-    // - Pure BK without teaching data -> strictly guru_bk only (no guru_mapel option, direct to BK portal)
-    // - Pure subject teacher -> only guru_mapel
-    // - Teacher + Wali kelas -> has guru_mapel and wali_kelas
-    // - Teacher + Wali kelas + BK -> has all three!
-    let detectedRoles: UserRole[] = [];
-    let detectedClassId: string | undefined = undefined;
-    let detectedTeacherCode: string | undefined = undefined;
-    let detectedSubject: string | undefined = undefined;
+    // Verify account password against stored hash (or upgrade legacy password to hash)
+    const inputHash = await hashAccountPassword(rawPassword);
+    let passwordValid = false;
+    let upgradedHash: string | undefined;
+
+    if (user?.passwordHash) {
+      passwordValid = user.passwordHash === inputHash;
+    } else if (user?.password) {
+      passwordValid = user.password === rawPassword;
+      if (passwordValid) {
+        upgradedHash = inputHash;
+      }
+    } else {
+      return {
+        success: false,
+        message:
+          'Kata sandi akun belum diatur. Silakan hubungi Administrator Sekolah untuk mengatur kata sandi.',
+      };
+    }
+
+    if (!passwordValid) {
+      return {
+        success: false,
+        message: 'Email/username atau kata sandi salah. Silakan periksa kembali.',
+      };
+    }
 
     if (matchedTeacher) {
-      // Also check ClassRoom master in case homeroom teacher was assigned from ClassMasterView
-      const allClasses = SchoolStorage.getClasses();
-      const matchedHomeroomClass = allClasses.find(
-        (c) =>
-          (matchedTeacher.teacherCode && c.homeroomTeacherId?.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()) ||
-          c.homeroomTeacherId?.toLowerCase() === matchedTeacher.username.toLowerCase() ||
-          c.homeroomTeacherName?.toLowerCase().trim() === matchedTeacher.name.toLowerCase().trim()
-      );
+      const { detectedRoles, detectedClassId, detectedTeacherCode, detectedSubject } =
+        detectTeacherRoles(matchedTeacher);
 
-      detectedClassId = matchedTeacher.classId || matchedHomeroomClass?.classId;
-      detectedTeacherCode = matchedTeacher.teacherCode;
-      detectedSubject = matchedTeacher.subject;
-
-      const isBk =
-        matchedTeacher.role === 'guru_bk' ||
-        matchedTeacher.subject.toLowerCase().includes('konseling') ||
-        matchedTeacher.subject.toLowerCase().includes('bimbingan') ||
-        matchedTeacher.subject.toLowerCase().trim() === 'bk';
-      if (isBk) detectedRoles.push('guru_bk');
-
-      const isWalas = !!detectedClassId || matchedTeacher.role === 'wali_kelas';
-      if (isWalas) detectedRoles.push('wali_kelas');
-
-      // Check whether teacher actually has teaching schedules or additional non-BK teaching subjects
-      const allSchedules = SchoolStorage.getSchedules();
-      const hasTeachingSchedules = allSchedules.some(
-        (s) =>
-          (matchedTeacher.teacherCode && s.teacherCode.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()) ||
-          s.teacherName.toLowerCase().includes(matchedTeacher.name.toLowerCase())
-      );
-
-      const cleanSub = (matchedTeacher.subject || '').toLowerCase().trim();
-      const isPureBkSubject =
-        cleanSub === 'bimbingan konseling' ||
-        cleanSub === 'bimbingan & konseling' ||
-        cleanSub === 'bk' ||
-        cleanSub === 'konseling' ||
-        cleanSub === 'konselor' ||
-        cleanSub === 'guru bk';
-
-      const hasAdditionalTeachingSubject =
-        matchedTeacher.subject &&
-        !isPureBkSubject &&
-        !cleanSub.startsWith('operator') &&
-        !cleanSub.startsWith('manajemen') &&
-        (cleanSub.includes('&') ||
-          cleanSub.includes('prakarya') ||
-          cleanSub.includes('ipa') ||
-          cleanSub.includes('ips') ||
-          cleanSub.includes('matematika') ||
-          cleanSub.includes('bahasa') ||
-          cleanSub.includes('informatika') ||
-          cleanSub.includes('seni') ||
-          cleanSub.includes('pjok') ||
-          cleanSub.includes('penjas') ||
-          cleanSub.includes('agama') ||
-          cleanSub.includes('ppkn'));
-
-      if (isBk) {
-        // Only add guru_mapel if they have teaching data or additional subjects
-        if (hasTeachingSchedules || hasAdditionalTeachingSubject || matchedTeacher.role === 'guru_mapel') {
-          if (!detectedRoles.includes('guru_mapel')) {
-            detectedRoles.push('guru_mapel');
-          }
-        }
-      } else {
-        const isMapel =
-          matchedTeacher.role === 'guru_mapel' ||
-          (matchedTeacher.subject &&
-            !cleanSub.startsWith('operator') &&
-            !cleanSub.startsWith('manajemen'));
-        if (isMapel && !detectedRoles.includes('guru_mapel')) {
-          detectedRoles.push('guru_mapel');
-        }
-      }
-
-      if (matchedTeacher.role === 'admin_operator') detectedRoles = ['admin_operator'];
-      if (matchedTeacher.role === 'kepala_sekolah') detectedRoles = ['kepala_sekolah'];
-    }
-
-    if (!user && matchedTeacher) {
-      user = {
-        id: `USR_${matchedTeacher.id}`,
-        username: matchedTeacher.username,
-        name: matchedTeacher.name,
-        role: detectedRoles[0] || matchedTeacher.role,
-        availableRoles: detectedRoles.length > 0 ? detectedRoles : [matchedTeacher.role],
-        classId: detectedClassId,
-        teacherCode: detectedTeacherCode,
-        subject: detectedSubject,
-        isActive: matchedTeacher.status === 'Aktif',
-        email: matchedTeacher.email,
-      };
-    } else if (user && matchedTeacher) {
-      // Synchronize availableRoles, classId, name, and active status with freshly detected master & schedule data
       user = {
         ...user,
         name: matchedTeacher.name,
-        role: detectedRoles.includes(user.role) ? user.role : (detectedRoles[0] || matchedTeacher.role),
-        availableRoles: detectedRoles.length > 0 ? detectedRoles : [matchedTeacher.role],
+        role: detectedRoles.includes(user.role) ? user.role : detectedRoles[0],
+        availableRoles: detectedRoles,
         classId: detectedClassId,
         teacherCode: detectedTeacherCode || user.teacherCode,
         subject: detectedSubject || user.subject,
@@ -304,41 +439,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    if (!user) {
-      return { success: false, message: 'Username tidak ditemukan.' };
-    }
-
     if (!user.isActive) {
-      return { success: false, message: 'Akun Anda berstatus Nonaktif. Hubungi Admin Operator.' };
+      return {
+        success: false,
+        message: 'Akun Anda berstatus Nonaktif. Hubungi Administrator Sekolah.',
+      };
     }
 
-    const updatedUser = {
+    const updatedStoredUser: UserAccount = {
       ...user,
+      ...(upgradedHash ? { passwordHash: upgradedHash, password: undefined } : {}),
+      authProvider: 'local',
       lastLogin: new Date().toISOString(),
     };
+    delete updatedStoredUser.password;
 
-    const hasMultiRole = updatedUser.availableRoles.length > 1;
+    const safeSessionUser = stripSensitiveFields(updatedStoredUser);
+    const hasMultiRole = safeSessionUser.availableRoles.length > 1;
 
-    setCurrentUser(updatedUser);
+    setCurrentUser(safeSessionUser);
     setAllUsers((prev) => {
-      const exists = prev.some((u) => u.id === updatedUser.id);
-      return exists ? prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)) : [...prev, updatedUser];
+      const exists = prev.some((u) => u.id === updatedStoredUser.id);
+      return exists
+        ? prev.map((u) => (u.id === updatedStoredUser.id ? updatedStoredUser : u))
+        : [...prev, updatedStoredUser];
     });
 
     SchoolStorage.logActivity(
-      updatedUser.name,
-      updatedUser.role,
+      safeSessionUser.name,
+      safeSessionUser.role,
       'Login Berhasil',
       'Master',
-      `Pengguna ${updatedUser.username} berhasil masuk ke aplikasi (${updatedUser.availableRoles.join(', ')}).`
+      `Pengguna ${safeSessionUser.username} berhasil masuk ke aplikasi (${safeSessionUser.availableRoles.join(', ')}).`
     );
 
     if (hasMultiRole) {
       setShowPortalSelector(true);
-      setActiveRole(updatedUser.availableRoles[0]);
+      setActiveRole(safeSessionUser.availableRoles[0]);
     } else {
       setShowPortalSelector(false);
-      setActiveRole(updatedUser.availableRoles[0] || updatedUser.role);
+      setActiveRole(safeSessionUser.availableRoles[0] || safeSessionUser.role);
     }
 
     return { success: true };
@@ -366,9 +506,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
     if (currentUser) {
-      SchoolStorage.logActivity(currentUser.name, activeRole, 'Logout', 'Master', `Pengguna ${currentUser.username} keluar dari aplikasi.`);
+      SchoolStorage.logActivity(
+        currentUser.name,
+        activeRole,
+        'Logout',
+        'Master',
+        `Pengguna ${currentUser.username} keluar dari aplikasi.`
+      );
+    }
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch (err) {
+        console.error('[Supabase Auth] Gagal logout:', err);
+      }
     }
     setShowPortalSelector(false);
     setCurrentUser(null);
@@ -377,50 +530,119 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const switchRole = (role: UserRole) => {
     if (currentUser && currentUser.availableRoles.includes(role)) {
       setActiveRole(role);
-      SchoolStorage.logActivity(currentUser.name, role, 'Ganti Peran Aktif', 'Master', `Beralih peran aktif menjadi ${role}.`);
+      SchoolStorage.logActivity(
+        currentUser.name,
+        role,
+        'Ganti Peran Aktif',
+        'Master',
+        `Beralih peran aktif menjadi ${role}.`
+      );
     }
   };
 
   const updateUser = (id: string, updates: Partial<UserAccount>) => {
+    const rawPassword = updates.password;
+    const { password: _removed, ...cleanUpdates } = updates;
+
     setAllUsers((prev) =>
       prev.map((u) => {
         if (u.id === id) {
-          // Never allow deactivating the primary admin account
-          const safeUpdates = u.username === 'admin' ? { ...updates, isActive: true } : updates;
-          const updated = { ...u, ...safeUpdates };
+          const updated = { ...u, ...cleanUpdates };
           if (currentUser?.id === id) {
-            setCurrentUser(updated);
+            setCurrentUser(stripSensitiveFields(updated));
           }
           return updated;
         }
         return u;
       })
     );
+
+    if (rawPassword && rawPassword.trim()) {
+      void hashAccountPassword(rawPassword.trim()).then((hash) => {
+        setAllUsers((prev) =>
+          prev.map((u) => (u.id === id ? { ...u, passwordHash: hash, password: undefined } : u))
+        );
+      });
+    }
   };
 
-  const createUser = (userData: Omit<UserAccount, 'id'>) => {
+  const createUser = (userData: Omit<UserAccount, 'id'>, plainPassword?: string) => {
+    const rawPassword = (plainPassword ?? userData.password ?? '').trim();
+    const { password: _removed, ...cleanData } = userData;
+    const newId = `USR${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
     const newUser: UserAccount = {
-      ...userData,
-      id: `USR${Date.now()}`,
+      ...cleanData,
+      id: newId,
+      authProvider: 'local',
     };
     setAllUsers((prev) => [...prev, newUser]);
-    SchoolStorage.logActivity(currentUser?.name || 'Admin', 'admin_operator', 'Tambah Pengguna Baru', 'Master', `Membuat akun ${newUser.username} dengan peran ${newUser.role}.`);
+
+    if (rawPassword) {
+      void hashAccountPassword(rawPassword).then((hash) => {
+        setAllUsers((prev) =>
+          prev.map((u) => (u.id === newId ? { ...u, passwordHash: hash } : u))
+        );
+      });
+    }
+
+    SchoolStorage.logActivity(
+      currentUser?.name || 'Admin',
+      'admin_operator',
+      'Tambah Pengguna Baru',
+      'Master',
+      `Membuat akun ${newUser.username} dengan peran ${newUser.role}.`
+    );
+  };
+
+  const setUserPassword = async (id: string, plainPassword: string): Promise<void> => {
+    const trimmed = plainPassword.trim();
+    if (!trimmed) return;
+    const hash = await hashAccountPassword(trimmed);
+    setAllUsers((prev) =>
+      prev.map((u) => {
+        if (u.id === id) {
+          const next = { ...u, passwordHash: hash };
+          delete next.password;
+          return next;
+        }
+        return u;
+      })
+    );
   };
 
   const deleteUser = (id: string) => {
-    setAllUsers((prev) => prev.filter((u) => u.id !== id || u.username === 'admin'));
+    setAllUsers((prev) => prev.filter((u) => u.id !== id));
   };
 
   const replaceAllUsers = (users: UserAccount[]) => {
-    const hasAdmin = users.some((u) => u.username === 'admin');
-    setAllUsers(hasAdmin ? users : [ADMIN_USER, ...users]);
+    setAllUsers(users);
   };
 
-  const resetPassword = (id: string): string => {
+  const resetPassword = async (id: string): Promise<string> => {
     const tempPass = `Mantap@${Math.floor(1000 + Math.random() * 9000)}`;
+    const hash = await hashAccountPassword(tempPass);
     const user = allUsers.find((u) => u.id === id);
+
+    setAllUsers((prev) =>
+      prev.map((u) => {
+        if (u.id === id) {
+          const next = { ...u, passwordHash: hash };
+          delete next.password;
+          return next;
+        }
+        return u;
+      })
+    );
+
     if (user) {
-      SchoolStorage.logActivity(currentUser?.name || 'Admin', 'admin_operator', 'Reset Password Pengguna', 'Master', `Mereset password pengguna ${user.username}.`);
+      SchoolStorage.logActivity(
+        currentUser?.name || 'Admin',
+        'admin_operator',
+        'Reset Password Pengguna',
+        'Master',
+        `Mereset password pengguna ${user.username}.`
+      );
     }
     return tempPass;
   };
@@ -431,11 +653,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         activeRole,
         allUsers,
+        isAuthInitializing,
         login,
         logout,
         switchRole,
         updateUser,
         createUser,
+        setUserPassword,
         deleteUser,
         replaceAllUsers,
         resetPassword,

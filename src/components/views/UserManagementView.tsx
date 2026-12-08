@@ -17,6 +17,7 @@ export const UserManagementView: React.FC = () => {
     username: '',
     name: '',
     email: '',
+    password: '',
     role: 'guru_mapel' as UserRole,
     classId: '',
     teacherCode: '',
@@ -30,6 +31,7 @@ export const UserManagementView: React.FC = () => {
       username: '',
       name: '',
       email: '',
+      password: '',
       role: 'guru_mapel',
       classId: '',
       teacherCode: '',
@@ -39,10 +41,10 @@ export const UserManagementView: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleReset = (id: string, username: string) => {
-    const tempPass = resetPassword(id);
+  const handleReset = async (id: string, username: string) => {
+    const tempPass = await resetPassword(id);
     setResetMessage(`Password untuk akun '${username}' berhasil diatur ulang menjadi: ${tempPass}`);
-    setTimeout(() => setResetMessage(null), 8000);
+    setTimeout(() => setResetMessage(null), 10000);
   };
 
   const isPrimaryAdminAccount = (u: UserAccount) =>
@@ -66,6 +68,11 @@ export const UserManagementView: React.FC = () => {
       return;
     }
 
+    if (!formData.password.trim() || formData.password.trim().length < 6) {
+      setFormError('Kata sandi awal wajib diisi (minimal 6 karakter).');
+      return;
+    }
+
     const rolesSet = new Set<UserRole>([formData.role]);
     if (formData.role === 'wali_kelas') {
       rolesSet.add('guru_mapel');
@@ -75,17 +82,20 @@ export const UserManagementView: React.FC = () => {
       if (formData.role === 'guru_mapel') rolesSet.add('guru_mapel');
     }
 
-    createUser({
-      username: cleanUsername,
-      name: formData.name.trim(),
-      email: formData.email.trim(),
-      role: formData.role,
-      availableRoles: Array.from(rolesSet),
-      classId: formData.classId || undefined,
-      teacherCode: formData.teacherCode || undefined,
-      subject: formData.subject || undefined,
-      isActive: formData.isActive,
-    });
+    createUser(
+      {
+        username: cleanUsername,
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        role: formData.role,
+        availableRoles: Array.from(rolesSet),
+        classId: formData.classId || undefined,
+        teacherCode: formData.teacherCode || undefined,
+        subject: formData.subject || undefined,
+        isActive: formData.isActive,
+      },
+      formData.password.trim()
+    );
 
     setIsModalOpen(false);
   };
@@ -270,7 +280,20 @@ export const UserManagementView: React.FC = () => {
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="email@smpn1mantap.sch.id"
+                  placeholder="nama@sekolah.sch.id"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Kata Sandi Awal</label>
+                <input
+                  type="password"
+                  value={formData.password}
+                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  required
+                  minLength={6}
+                  placeholder="Minimal 6 karakter"
                   className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-slate-900"
                 />
               </div>
