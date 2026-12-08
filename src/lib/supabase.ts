@@ -20,8 +20,11 @@ export type SchoolCollectionKey =
   | 'activity_logs';
 
 const TABLE_NAME = 'school_app_store';
-const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const cleanEnv = (val?: string): string =>
+  (val || '').trim().replace(/^['"]|['"]$/g, '').trim();
+
+const SUPABASE_URL = cleanEnv(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '');
+const SUPABASE_ANON_KEY = cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 

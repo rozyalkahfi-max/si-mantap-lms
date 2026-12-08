@@ -333,35 +333,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // 1. Primary Authentication via Supabase Auth (for Admin & any Supabase Auth email account)
-    if (isSupabaseConfigured && supabase && trimmed.includes('@')) {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: trimmed,
-        password: rawPassword,
-      });
+    let supabaseAuthErrorMsg: string | null = null;
 
-      if (!error && data.user) {
-        const account = buildSupabaseAccount(data.user, SchoolStorage.getTeachers());
-        if (!account.isActive) {
-          await supabase.auth.signOut();
-          return {
-            success: false,
-            message: 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator Sekolah.',
-          };
+    if (trimmed.includes('@') && (!isSupabaseConfigured || !supabase)) {
+      supabaseAuthErrorMsg =
+        'Koneksi Supabase belum aktif pada deployment ini. Pastikan VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY sudah diisi di Vercel (Settings → Environment Variables), lalu lakukan Redeploy.';
+    } else if (isSupabaseConfigured && supabase && trimmed.includes('@')) {
+      try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: trimmed,
+          password: rawPassword,
+        });
+
+        if (!error && data.user) {
+          const account = buildSupabaseAccount(data.user, SchoolStorage.getTeachers());
+          if (!account.isActive) {
+            await supabase.auth.signOut();
+            return {
+              success: false,
+              message: 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator Sekolah.',
+            };
+          }
+
+          const hasMultiRole = account.availableRoles.length > 1;
+          setCurrentUser(account);
+          setActiveRole(account.availableRoles[0] || account.role);
+          setShowPortalSelector(hasMultiRole);
+
+          SchoolStorage.logActivity(
+            account.name,
+            account.role,
+            'Login Berhasil',
+            'Master',
+            `Pengguna ${account.email || account.username} berhasil masuk ke sistem.`
+          );
+          return { success: true };
         }
 
-        const hasMultiRole = account.availableRoles.length > 1;
-        setCurrentUser(account);
-        setActiveRole(account.availableRoles[0] || account.role);
-        setShowPortalSelector(hasMultiRole);
-
-        SchoolStorage.logActivity(
-          account.name,
-          account.role,
-          'Login Berhasil',
-          'Master',
-          `Pengguna ${account.email || account.username} berhasil masuk ke sistem.`
-        );
-        return { success: true };
+        if (error) {
+          const errLower = (error.message || '').toLowerCase();
+          if (errLower.includes('email not confirmed')) {
+            return {
+              success: false,
+              message:
+                'Email akun belum dikonfirmasi di Supabase. Buka Supabase → Authentication → Users lalu aktifkan/konfirmasi akun tersebut.',
+            };
+          }
+          if (errLower.includes('invalid api key') || errLower.includes('apikey')) {
+            return {
+              success: false,
+              message:
+                'Konfigurasi VITE_SUPABASE_ANON_KEY di Vercel tidak valid. Periksa kembali key Supabase lalu lakukan Redeploy.',
+            };
+          }
+          if (errLower.includes('failed to fetch') || errLower.includes('network')) {
+            return {
+              success: false,
+              message:
+                'Gagal terhubung ke server Supabase. Periksa kembali VITE_SUPABASE_URL di Vercel dan koneksi internet Anda.',
+            };
+          }
+        }
+      } catch {
+        return {
+          success: false,
+          message:
+            'Gagal terhubung ke server Supabase. Periksa kembali VITE_SUPABASE_URL di Vercel dan koneksi internet Anda.',
+        };
       }
     }
 
@@ -392,7 +430,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!user && !matchedTeacher) {
       return {
         success: false,
-        message: 'Email/username atau kata sandi salah. Silakan periksa kembali.',
+        message:
+          supabaseAuthErrorMsg ||
+          'Email/username atau kata sandi salah. Silakan periksa kembali.',
       };
     }
 
