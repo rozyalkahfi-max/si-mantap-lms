@@ -126,6 +126,49 @@ const stripSensitiveFields = (user: UserAccount): UserAccount => {
   return safe;
 };
 
+/**
+ * Deduplicate user accounts by lowercase username.
+ * Strongly prefers records that have a valid passwordHash (or password),
+ * and among equal credential status prefers the most recent entry.
+ */
+const deduplicateUsers = (users: UserAccount[]): UserAccount[] => {
+  const byUsername = new Map<string, UserAccount>();
+  for (const item of users) {
+    if (!item || !item.username) continue;
+    const key = item.username.trim().toLowerCase();
+    const existing = byUsername.get(key);
+    if (!existing) {
+      byUsername.set(key, item);
+      continue;
+    }
+
+    const existingHasCred = Boolean(existing.passwordHash || existing.password);
+    const incomingHasCred = Boolean(item.passwordHash || item.password);
+
+    if (incomingHasCred && !existingHasCred) {
+      // Newer credentialed account replaces stale duplicate without password
+      byUsername.set(key, {
+        ...existing,
+        ...item,
+      });
+    } else if (!incomingHasCred && existingHasCred) {
+      // Keep credential from existing while merging non-credential profile updates
+      byUsername.set(key, {
+        ...item,
+        passwordHash: existing.passwordHash,
+        password: existing.password,
+      });
+    } else {
+      // Both have credentials or neither does: prefer latest entry
+      byUsername.set(key, {
+        ...existing,
+        ...item,
+      });
+    }
+  }
+  return Array.from(byUsername.values());
+};
+
 const buildSupabaseAccount = (
   supaUser: { id: string; email?: string; user_metadata?: Record<string, unknown> },
   teachersList: Teacher[]
@@ -187,7 +230,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const saved = localStorage.getItem('SIMANTAP_LMS_users');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return deduplicateUsers(parsed);
       }
     } catch {}
     return [];
@@ -269,11 +312,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (Array.isArray(cloudUsers)) {
         const typedUsers = cloudUsers as UserAccount[];
-        markCollectionSynced('users', typedUsers);
-        setAllUsers(typedUsers);
+        const deduped = deduplicateUsers(typedUsers);
+        if (deduped.length !== typedUsers.length) {
+          // Self-heal duplicate user rows in Supabase automatically
+          scheduleCollectionSync('users', deduped, 'system', true);
+        } else {
+          markCollectionSynced('users', deduped);
+        }
+        setAllUsers(deduped);
         setCurrentUser((prev) => {
           if (!prev || prev.authProvider === 'supabase') return prev;
-          const updatedSelf = typedUsers.find(
+          const updatedSelf = deduped.find(
             (u) => u.id === prev.id || u.username.toLowerCase() === prev.username.toLowerCase()
           );
           return updatedSelf ? stripSensitiveFields({ ...prev, ...updatedSelf }) : prev;
@@ -286,12 +335,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key !== 'users' || !Array.isArray(payload)) return;
-      const typedUsers = payload as UserAccount[];
-      markCollectionSynced('users', typedUsers);
-      setAllUsers(typedUsers);
+      const deduped = deduplicateUsers(payload as UserAccount[]);
+      markCollectionSynced('users', deduped);
+      setAllUsers(deduped);
       setCurrentUser((prev) => {
         if (!prev || prev.authProvider === 'supabase') return prev;
-        const updatedSelf = typedUsers.find(
+        const updatedSelf = deduped.find(
           (u) => u.id === prev.id || u.username.toLowerCase() === prev.username.toLowerCase()
         );
         return updatedSelf ? stripSensitiveFields({ ...prev, ...updatedSelf }) : prev;
@@ -404,23 +453,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // 2. School Staff Authentication (accounts created/imported by Admin in school_app_store)
-    let latestUsers = allUsers;
-    if (isSupabaseConfigured && latestUsers.length === 0) {
+    let latestUsers = deduplicateUsers(allUsers);
+    const localCandidate = latestUsers.find(
+      (u) =>
+        (u.username.toLowerCase() === trimmed ||
+          (u.email && u.email.toLowerCase() === trimmed)) &&
+        Boolean(u.passwordHash || u.password)
+    );
+
+    if (isSupabaseConfigured && !localCandidate) {
       const fetched = await fetchSingleSchoolCollection('users');
       if (Array.isArray(fetched) && fetched.length > 0) {
-        latestUsers = fetched as UserAccount[];
-        markCollectionSynced('users', latestUsers);
-        setAllUsers(latestUsers);
+        const dedupedFetched = deduplicateUsers(fetched as UserAccount[]);
+        latestUsers = dedupedFetched;
+        markCollectionSynced('users', dedupedFetched);
+        setAllUsers(dedupedFetched);
       }
     }
 
-    let user = latestUsers.find(
+    const matchingUsers = latestUsers.filter(
       (u) =>
         u.username.toLowerCase() === trimmed ||
         (u.email && u.email.toLowerCase() === trimmed)
     );
 
-    const teachers = SchoolStorage.getTeachers();
+    // Prefer a matching user entry that has credentials configured
+    let user =
+      matchingUsers.find((u) => Boolean(u.passwordHash || u.password)) || matchingUsers[0];
+
+    let teachers = SchoolStorage.getTeachers();
+    if (isSupabaseConfigured && teachers.length === 0) {
+      const [fetchedTeachers, fetchedClasses, fetchedSchedules] = await Promise.all([
+        fetchSingleSchoolCollection('teachers'),
+        fetchSingleSchoolCollection('classes'),
+        fetchSingleSchoolCollection('schedules'),
+      ]);
+      if (Array.isArray(fetchedTeachers) && fetchedTeachers.length > 0) {
+        teachers = fetchedTeachers as Teacher[];
+        SchoolStorage.saveTeachers(teachers);
+      }
+      if (Array.isArray(fetchedClasses) && fetchedClasses.length > 0) {
+        SchoolStorage.saveClasses(fetchedClasses);
+      }
+      if (Array.isArray(fetchedSchedules) && fetchedSchedules.length > 0) {
+        SchoolStorage.saveSchedules(fetchedSchedules);
+      }
+    }
+
     const matchedTeacher = teachers.find(
       (t) =>
         t.username.toLowerCase() === trimmed ||
@@ -441,7 +520,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let passwordValid = false;
     let upgradedHash: string | undefined;
 
-    if (user?.passwordHash) {
+    // If multiple matching entries existed (legacy data), accept any that matches the password hash
+    const exactMatch = matchingUsers.find(
+      (u) =>
+        (u.passwordHash && u.passwordHash === inputHash) ||
+        (u.password && u.password === rawPassword)
+    );
+    if (exactMatch) {
+      user = exactMatch;
+      passwordValid = true;
+      if (!exactMatch.passwordHash && exactMatch.password) {
+        upgradedHash = inputHash;
+      }
+    } else if (user?.passwordHash) {
       passwordValid = user.passwordHash === inputHash;
     } else if (user?.password) {
       passwordValid = user.password === rawPassword;
@@ -452,7 +543,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return {
         success: false,
         message:
-          'Kata sandi akun belum diatur. Silakan hubungi Administrator Sekolah untuk mengatur kata sandi.',
+          'Kata sandi akun belum diatur. Silakan hubungi Administrator Sekolah untuk mengatur atau mereset kata sandi.',
       };
     }
 
@@ -609,19 +700,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createUser = (userData: Omit<UserAccount, 'id'>, plainPassword?: string) => {
     const rawPassword = (plainPassword ?? userData.password ?? '').trim();
     const { password: _removed, ...cleanData } = userData;
+    const normalizedUsername = cleanData.username.trim().toLowerCase();
     const newId = `USR${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-    const newUser: UserAccount = {
-      ...cleanData,
-      id: newId,
-      authProvider: 'local',
-    };
-    setAllUsers((prev) => [...prev, newUser]);
+    setAllUsers((prev) => {
+      const existingIdx = prev.findIndex(
+        (u) => u.username.trim().toLowerCase() === normalizedUsername
+      );
+      if (existingIdx >= 0) {
+        const existing = prev[existingIdx];
+        const updated: UserAccount = {
+          ...existing,
+          ...cleanData,
+          id: existing.id,
+          authProvider: 'local',
+        };
+        return deduplicateUsers(prev.map((u, idx) => (idx === existingIdx ? updated : u)));
+      }
+      const newUser: UserAccount = {
+        ...cleanData,
+        id: newId,
+        authProvider: 'local',
+      };
+      return deduplicateUsers([...prev, newUser]);
+    });
 
     if (rawPassword) {
       void hashAccountPassword(rawPassword).then((hash) => {
         setAllUsers((prev) =>
-          prev.map((u) => (u.id === newId ? { ...u, passwordHash: hash } : u))
+          prev.map((u) => {
+            if (u.username.trim().toLowerCase() === normalizedUsername) {
+              const next = { ...u, passwordHash: hash };
+              delete next.password;
+              return next;
+            }
+            return u;
+          })
         );
       });
     }
@@ -631,7 +745,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       'admin_operator',
       'Tambah Pengguna Baru',
       'Master',
-      `Membuat akun ${newUser.username} dengan peran ${newUser.role}.`
+      `Membuat akun ${cleanData.username} dengan peran ${cleanData.role}.`
     );
   };
 
@@ -656,7 +770,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const replaceAllUsers = (users: UserAccount[]) => {
-    setAllUsers(users);
+    setAllUsers(deduplicateUsers(users));
   };
 
   const resetPassword = async (id: string): Promise<string> => {

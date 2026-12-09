@@ -761,6 +761,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return; // Protect primary admin account
     }
     setTeachers((prev) => prev.filter((t) => t.id !== id));
+    if (target) {
+      const targetUserLower = target.username.trim().toLowerCase();
+      replaceAllUsers(
+        allUsers.filter((u) => u.username.trim().toLowerCase() !== targetUserLower)
+      );
+    }
     if (target?.classId) {
       setClasses((prev) =>
         prev.map((c) =>
@@ -779,13 +785,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       (t) => idSet.has(t.id) && t.role !== 'admin_operator' && t.username !== 'admin'
     );
     const removableIds = new Set(removable.map((t) => t.id));
+    const removableUsernames = new Set(removable.map((t) => t.username.trim().toLowerCase()));
     setTeachers((prev) => prev.filter((t) => !removableIds.has(t.id)));
+    if (removableUsernames.size > 0) {
+      replaceAllUsers(
+        allUsers.filter((u) => !removableUsernames.has(u.username.trim().toLowerCase()))
+      );
+    }
     logAction('Hapus Guru Terpilih', 'Master', `Menghapus massal ${removableIds.size} data guru terpilih.`);
   };
 
   const deleteAllTeachers = () => {
     const removableCount = teachers.length;
     setTeachers([]);
+    replaceAllUsers([]);
     logAction('Hapus Seluruh Data Guru', 'Master', `Menghapus seluruh data guru (${removableCount} tenaga pendidik).`);
   };
 
@@ -815,11 +828,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (existingMap.has(lowerUser)) {
-        // Multi-assignment merge:
+        // Multi-assignment merge + sync account password if supplied in Excel
         const t = existingMap.get(lowerUser)!;
         if (row.classId && !t.classId) t.classId = row.classId;
         if (row.nip && !t.nip) t.nip = row.nip;
         if (row.role === 'wali_kelas') t.role = 'wali_kelas';
+        createUser(
+          {
+            username: t.username,
+            name: t.name,
+            role: t.role,
+            availableRoles: t.role === 'wali_kelas' ? ['guru_mapel', 'wali_kelas'] : [t.role],
+            classId: t.classId,
+            teacherCode: t.teacherCode,
+            subject: t.subject,
+            isActive: t.status === 'Aktif',
+            email: t.email,
+          },
+          row.password || undefined
+        );
         merged++;
       } else {
         const newT: Teacher = {
