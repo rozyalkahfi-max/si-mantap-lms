@@ -56,13 +56,42 @@ const MainLayout: React.FC = () => {
     }
   };
 
-  const [currentMenu, setCurrentMenu] = useState<string>(() => getDefaultMenuForRole(activeRole));
+  const [currentMenu, setCurrentMenu] = useState<string>(() => {
+    try {
+      const saved = window.sessionStorage.getItem('SIMANTAP_ACTIVE_MENU_V1');
+      if (saved) return saved;
+    } catch {}
+    return getDefaultMenuForRole(activeRole);
+  });
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const prevRoleRef = React.useRef<string>(activeRole);
 
-  // When active role changes, reset to that role's default dashboard
+  const prevUserIdRef = React.useRef<string | null>(currentUser?.id || null);
+
+  // Only reset menu to default dashboard when activeRole changes or a fresh login occurs
   useEffect(() => {
-    setCurrentMenu(getDefaultMenuForRole(activeRole));
-  }, [activeRole]);
+    const currentId = currentUser?.id || null;
+    const roleChanged = prevRoleRef.current !== activeRole;
+    const freshLogin = prevUserIdRef.current !== currentId && currentId !== null;
+    prevRoleRef.current = activeRole;
+    prevUserIdRef.current = currentId;
+
+    if (roleChanged || freshLogin) {
+      const defaultMenu = getDefaultMenuForRole(activeRole);
+      setCurrentMenu(defaultMenu);
+      try {
+        window.sessionStorage.setItem('SIMANTAP_ACTIVE_MENU_V1', defaultMenu);
+      } catch {}
+    }
+  }, [activeRole, currentUser]);
+
+  useEffect(() => {
+    if (currentUser && currentMenu) {
+      try {
+        window.sessionStorage.setItem('SIMANTAP_ACTIVE_MENU_V1', currentMenu);
+      } catch {}
+    }
+  }, [currentUser, currentMenu]);
 
   if (isAuthInitializing) {
     return (

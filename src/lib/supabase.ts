@@ -38,12 +38,31 @@ const SUPABASE_ANON_KEY = cleanEnv(
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
+export const clearLegacyLocalSupabaseSession = (): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    window.localStorage.removeItem('SIMANTAP_LMS_currentUser');
+  } catch {}
+};
+
+// Clear any legacy persistent localStorage Supabase token from earlier builds immediately
+clearLegacyLocalSupabaseSession();
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: false,
+        storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
       },
     })
   : null;

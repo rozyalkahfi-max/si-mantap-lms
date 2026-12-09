@@ -9,7 +9,44 @@ import {
   scheduleCollectionSync,
   subscribeToSchoolStore,
   hashAccountPassword,
+  clearLegacyLocalSupabaseSession,
 } from '../lib/supabase';
+
+const TAB_SESSION_KEY = 'SIMANTAP_TAB_SESSION_V1';
+
+interface TabSessionSnapshot {
+  userId: string;
+  username: string;
+  activeRole: UserRole;
+  showPortalSelector: boolean;
+  authProvider: 'supabase' | 'local';
+  userSnapshot: UserAccount;
+}
+
+const readTabSession = (): TabSessionSnapshot | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(TAB_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TabSessionSnapshot;
+    if (!parsed || !parsed.username || !parsed.userSnapshot) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const writeTabSession = (snapshot: TabSessionSnapshot | null): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!snapshot) {
+      window.sessionStorage.removeItem(TAB_SESSION_KEY);
+      window.sessionStorage.removeItem('SIMANTAP_ACTIVE_MENU_V1');
+    } else {
+      window.sessionStorage.setItem(TAB_SESSION_KEY, JSON.stringify(snapshot));
+    }
+  } catch {}
+};
 
 interface AuthContextType {
   currentUser: UserAccount | null;
@@ -236,23 +273,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return [];
   });
 
-  // Never auto-login; require explicit authentication or valid active Supabase session
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
-  const [activeRole, setActiveRole] = useState<UserRole>('admin_operator');
-  const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(isSupabaseConfigured);
-  const [showPortalSelector, setShowPortalSelector] = useState<boolean>(false);
+  // Restore tab-scoped session on reload (empty on newly opened link -> always starts at Login)
+  const initialTabSession = readTabSession();
+
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
+    initialTabSession?.authProvider === 'local'
+      ? stripSensitiveFields(initialTabSession.userSnapshot)
+      : null
+  );
+  const [activeRole, setActiveRole] = useState<UserRole>(
+    () => initialTabSession?.activeRole || 'admin_operator'
+  );
+  const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(
+    () => isSupabaseConfigured && initialTabSession?.authProvider !== 'local'
+  );
+  const [showPortalSelector, setShowPortalSelector] = useState<boolean>(
+    () => Boolean(initialTabSession?.showPortalSelector)
+  );
 
   const cloudUsersReadyRef = useRef<boolean>(false);
   const initialUsersRef = useRef<UserAccount[]>(allUsers);
 
-  // Clean up any legacy unauthenticated localStorage session entry from older builds
+  // Clean up any legacy persistent localStorage tokens from older builds
   useEffect(() => {
-    try {
-      localStorage.removeItem('SIMANTAP_LMS_currentUser');
-    } catch {}
+    clearLegacyLocalSupabaseSession();
   }, []);
 
-  // Restore active Supabase Auth session on mount and subscribe to sign-out events
+  // Restore active tab-scoped Supabase Auth session on reload & subscribe to sign-out events
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setIsAuthInitializing(false);
@@ -262,12 +309,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let cancelled = false;
     (async () => {
       try {
+        const savedTab = readTabSession();
+        // If current tab has an active staff session, keep it instead of restoring Supabase session
+        if (savedTab?.authProvider === 'local') {
+          if (!cancelled) setIsAuthInitializing(false);
+          return;
+        }
+
         const { data } = await supabase.auth.getSession();
         if (!cancelled && data.session?.user) {
           const account = buildSupabaseAccount(data.session.user, SchoolStorage.getTeachers());
           if (account.isActive) {
+            const restoredRole =
+              savedTab?.activeRole && account.availableRoles.includes(savedTab.activeRole)
+                ? savedTab.activeRole
+                : account.availableRoles[0] || account.role;
             setCurrentUser(account);
-            setActiveRole(account.availableRoles[0] || account.role);
+            setActiveRole(restoredRole);
+            setShowPortalSelector(Boolean(savedTab?.showPortalSelector));
+          } else {
+            await supabase.auth.signOut();
+            writeTabSession(null);
           }
         }
       } catch (err) {
@@ -281,7 +343,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
-        setCurrentUser((prev) => (prev?.authProvider === 'supabase' ? null : prev));
+        setCurrentUser((prev) => {
+          if (prev?.authProvider === 'supabase') {
+            writeTabSession(null);
+            return null;
+          }
+          return prev;
+        });
         setShowPortalSelector(false);
       } else if (event === 'TOKEN_REFRESHED' && session?.user) {
         setCurrentUser((prev) =>
@@ -297,6 +365,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authListener.subscription.unsubscribe();
     };
   }, []);
+
+  // Keep tab-scoped session snapshot synced for seamless page reloads (never stores passwords)
+  useEffect(() => {
+    if (!currentUser) {
+      if (!isAuthInitializing) {
+        writeTabSession(null);
+      }
+      return;
+    }
+    const safeUser = stripSensitiveFields(currentUser);
+    writeTabSession({
+      userId: safeUser.id,
+      username: safeUser.username,
+      activeRole,
+      showPortalSelector,
+      authProvider: safeUser.authProvider === 'supabase' ? 'supabase' : 'local',
+      userSnapshot: safeUser,
+    });
+  }, [currentUser, activeRole, showPortalSelector, isAuthInitializing]);
 
   // Hydrate school user accounts from Supabase & listen for realtime updates across devices
   useEffect(() => {
@@ -588,6 +675,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const safeSessionUser = stripSensitiveFields(updatedStoredUser);
     const hasMultiRole = safeSessionUser.availableRoles.length > 1;
 
+    // Ensure any prior Supabase Auth session is cleared when signing in as a school staff account
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {}
+    }
+
     setCurrentUser(safeSessionUser);
     setAllUsers((prev) => {
       const exists = prev.some((u) => u.id === updatedStoredUser.id);
@@ -647,6 +741,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         `Pengguna ${currentUser.username} keluar dari aplikasi.`
       );
     }
+    writeTabSession(null);
+    clearLegacyLocalSupabaseSession();
     if (isSupabaseConfigured && supabase) {
       try {
         await supabase.auth.signOut();
