@@ -314,10 +314,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Top: School Badge & Close Button on Mobile */}
         <div>
           <div className="p-4 flex items-center justify-between border-b border-slate-800 bg-slate-950/60">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-xs tracking-wider shadow-sm">
-                SMP
-              </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              {settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl ? (
+                <div className="w-9 h-9 rounded-lg bg-white/95 p-1 flex items-center justify-center shadow-sm shrink-0">
+                  <img
+                    src={settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl}
+                    alt={settings.appName || 'Logo Aplikasi'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-xs tracking-wider shadow-sm shrink-0">
+                  SMP
+                </div>
+              )}
               <div className="min-w-0">
                 <h1 className="text-xs font-bold text-white tracking-wide uppercase leading-tight truncate">
                   {settings.appName || 'SI MANTAP LMS'}

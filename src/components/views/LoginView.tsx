@@ -1,7 +1,33 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, User, ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  User,
+  ArrowRight,
+  CheckCircle2,
+  ShieldCheck,
+  Clock,
+  CalendarDays,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
+
+const ID_DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const ID_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
 
 export const LoginView: React.FC = () => {
   const { login } = useAuth();
@@ -12,6 +38,53 @@ export const LoginView: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  // Live clock & full Indonesian date (Jam, Hari, Tanggal, Bulan, Tahun)
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Multi-photo background slideshow state
+  const bgPhotos = useMemo(
+    () => (Array.isArray(settings.loginBackgroundPhotos) ? settings.loginBackgroundPhotos.filter(Boolean) : []),
+    [settings.loginBackgroundPhotos]
+  );
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+
+  useEffect(() => {
+    setActivePhotoIndex(0);
+  }, [bgPhotos.length]);
+
+  useEffect(() => {
+    if (bgPhotos.length <= 1) return;
+    const intervalSec = Math.max(3, Number(settings.loginSlideshowSeconds) || 6);
+    const interval = setInterval(() => {
+      setActivePhotoIndex((prev) => (prev + 1) % bgPhotos.length);
+    }, intervalSec * 1000);
+    return () => clearInterval(interval);
+  }, [bgPhotos.length, settings.loginSlideshowSeconds]);
+
+  const timeString = useMemo(() => {
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }, [now]);
+
+  const fullDateString = useMemo(() => {
+    const dayName = ID_DAYS[now.getDay()];
+    const dayNum = String(now.getDate()).padStart(2, '0');
+    const monthName = ID_MONTHS[now.getMonth()];
+    const year = now.getFullYear();
+    return `${dayName}, ${dayNum} ${monthName} ${year}`;
+  }, [now]);
+
+  const shadowPercent = Math.min(92, Math.max(40, settings.loginBackgroundShadow ?? 74));
+  const shadowAlpha = (shadowPercent / 100).toFixed(2);
+  const loginCardLogo = settings.logoAppUrl || settings.logoSchoolUrl || settings.logoDashboardUrl;
+  const watermarkLogo = settings.logoSchoolUrl || settings.logoAppUrl || settings.logoDashboardUrl;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,85 +106,234 @@ export const LoginView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center p-4 sm:p-6 text-slate-100">
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-800/70">
-        {/* Left Side: Clean Institutional Branding */}
-        <div className="md:col-span-5 bg-gradient-to-br from-blue-950 via-slate-900 to-blue-900 p-8 sm:p-10 flex flex-col justify-between text-white border-b md:border-b-0 md:border-r border-slate-800">
-          <div>
+    <div className="min-h-screen relative overflow-hidden bg-[#051233] flex flex-col justify-center items-center px-4 py-8 sm:p-8 text-slate-100 select-none">
+      {/* ==================== BACKGROUND PHOTO LAYER & ATMOSPHERIC SHADOW ==================== */}
+      <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+        {/* Base deep royal navy canvas */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 20% 20%, #0e3282 0%, #071842 46%, #040d26 100%)',
+          }}
+        />
+
+        {/* Uploaded Multi-Photo Background Slideshow */}
+        {bgPhotos.map((photoUrl, index) => {
+          const isActive = index === activePhotoIndex;
+          return (
+            <img
+              key={`${index}-${photoUrl.slice(0, 24)}`}
+              src={photoUrl}
+              alt={`Latar Sekolah ${index + 1}`}
+              referrerPolicy="no-referrer"
+              className={`absolute inset-0 w-full h-full object-cover object-center transition-all duration-1000 ease-out ${
+                isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-105'
+              }`}
+            />
+          );
+        })}
+
+        {/* Royal-Blue Atmospheric Shadow Wash over Photos */}
+        <div
+          className="absolute inset-0 transition-opacity duration-500"
+          style={{
+            background: `linear-gradient(135deg, rgba(4, 15, 46, ${shadowAlpha}) 0%, rgba(7, 25, 74, ${(
+              Number(shadowAlpha) * 0.88
+            ).toFixed(2)}) 52%, rgba(12, 46, 133, ${(Number(shadowAlpha) * 0.82).toFixed(2)}) 100%)`,
+          }}
+        />
+
+        {/* Deep Vignette Shadow around viewport edges */}
+        <div
+          className="absolute inset-0"
+          style={{
+            boxShadow: 'inset 0 0 150px rgba(2, 8, 28, 0.88)',
+          }}
+        />
+
+        {/* Top-Left Diagonal Royal-Blue Light Ribbons (matching reference) */}
+        <div
+          className="absolute -top-36 -left-32 w-[420px] h-[520px] -rotate-45 opacity-45"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(37, 99, 235, 0.55) 0%, rgba(15, 42, 118, 0.08) 100%)',
+          }}
+        />
+        <div
+          className="absolute -top-24 -left-48 w-[260px] h-[620px] -rotate-45 opacity-40"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(59, 130, 246, 0.45) 0%, rgba(15, 42, 118, 0.05) 100%)',
+          }}
+        />
+
+        {/* Bottom-Right Diagonal Royal-Blue Light Ribbons (matching reference) */}
+        <div
+          className="absolute -bottom-40 -right-28 w-[460px] h-[540px] -rotate-45 opacity-50"
+          style={{
+            background:
+              'linear-gradient(0deg, rgba(37, 99, 235, 0.6) 0%, rgba(15, 42, 118, 0.08) 100%)',
+          }}
+        />
+        <div
+          className="absolute -bottom-24 -right-44 w-[240px] h-[580px] -rotate-45 opacity-40"
+          style={{
+            background:
+              'linear-gradient(0deg, rgba(59, 130, 246, 0.5) 0%, rgba(15, 42, 118, 0.05) 100%)',
+          }}
+        />
+
+        {/* Subtle Dot-Matrix Accents (Bottom-Left & Mid-Right matching reference) */}
+        <div
+          className="hidden md:block absolute bottom-10 left-8 w-44 h-24 opacity-45"
+          style={{
+            backgroundImage: 'radial-gradient(rgba(96, 165, 250, 0.55) 1.5px, transparent 1.5px)',
+            backgroundSize: '18px 18px',
+          }}
+        />
+        <div
+          className="hidden md:block absolute top-[26%] right-6 w-44 h-28 opacity-40"
+          style={{
+            backgroundImage: 'radial-gradient(rgba(96, 165, 250, 0.5) 1.5px, transparent 1.5px)',
+            backgroundSize: '18px 18px',
+          }}
+        />
+
+        {/* Subtle Top-Left Institutional Crest & Name Emblem (Desktop Reference Style) */}
+        <div className="hidden xl:flex flex-col items-center absolute top-14 left-10 max-w-[175px] text-center opacity-30">
+          {watermarkLogo && (
+            <img
+              src={watermarkLogo}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="w-16 h-16 object-contain mb-2 grayscale brightness-150 opacity-70"
+            />
+          )}
+          <span className="text-xs font-extrabold uppercase tracking-wider text-blue-200/80 leading-snug">
+            {settings.schoolName || 'SMP NEGERI 1 SUKAMARA'}
+          </span>
+        </div>
+      </div>
+
+      {/* ==================== TOP-RIGHT LIVE CLOCK & FULL DATE BAR ==================== */}
+      <div className="relative z-20 lg:absolute lg:top-6 lg:right-8 mb-6 lg:mb-0">
+        <div className="inline-flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-2.5 rounded-full bg-[#091d4f]/70 backdrop-blur-md border border-blue-400/25 shadow-[0_10px_32px_rgba(2,8,28,0.5)] text-white">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-blue-200 shrink-0" />
+            <span className="font-mono tabular-nums text-sm sm:text-base font-bold tracking-wider">
+              {timeString}
+            </span>
+          </div>
+          <span className="w-px h-4 bg-blue-300/30" aria-hidden="true" />
+          <div className="flex items-center gap-2">
+            <CalendarDays className="w-4 h-4 text-blue-200 shrink-0" />
+            <span className="text-xs sm:text-sm font-medium text-blue-50 whitespace-nowrap">
+              {fullDateString}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* ==================== CENTERED TWO-COLUMN PORTAL LOGIN CARD ==================== */}
+      <div className="relative z-10 w-full max-w-[900px] grid grid-cols-1 md:grid-cols-12 bg-white rounded-2xl shadow-[0_28px_80px_-15px_rgba(2,8,28,0.85)] overflow-hidden border border-white/15 select-text">
+        {/* Left Side: Deep Navy Institutional Panel */}
+        <div
+          className="md:col-span-5 p-8 sm:p-10 flex flex-col justify-between text-white relative overflow-hidden"
+          style={{
+            background:
+              'linear-gradient(155deg, #070f26 0%, #0b1c48 48%, #16398c 100%)',
+          }}
+        >
+          {/* Subtle inner glow */}
+          <div
+            className="absolute -bottom-24 -right-24 w-64 h-64 rounded-full pointer-events-none opacity-30"
+            style={{
+              background: 'radial-gradient(circle, rgba(59, 130, 246, 0.55) 0%, transparent 70%)',
+            }}
+          />
+
+          <div className="relative z-10">
             <div className="flex items-center gap-3">
-              {settings.logoAppUrl ? (
-                <img
-                  src={settings.logoAppUrl}
-                  alt={settings.appName}
-                  className="w-11 h-11 rounded-xl object-contain bg-white/10 p-1 shadow-md"
-                />
+              {loginCardLogo ? (
+                <div className="w-11 h-11 rounded-xl bg-white/95 p-1.5 shadow-md flex items-center justify-center shrink-0">
+                  <img
+                    src={loginCardLogo}
+                    alt={settings.appName || 'Logo Sekolah'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
               ) : (
-                <div className="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-lg tracking-wider shadow-md">
+                <div className="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-sm tracking-wider shadow-md shrink-0">
                   SMP
                 </div>
               )}
-              <div>
-                <h1 className="text-lg font-bold tracking-tight text-white">
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white leading-tight truncate">
                   {settings.appName || 'SI MANTAP LMS'}
                 </h1>
-                <p className="text-xs text-blue-300 font-medium">Sistem Informasi Akademik</p>
+                <p className="text-xs text-sky-300/95 font-medium truncate">
+                  Sistem Informasi Akademik
+                </p>
               </div>
             </div>
 
-            <div className="mt-8 space-y-4">
-              <h2 className="text-xl font-bold text-white leading-snug">
-                {settings.schoolName || 'Portal Akademik Sekolah'}
+            <div className="mt-8 space-y-3.5">
+              <h2 className="text-lg sm:text-xl font-extrabold text-white uppercase tracking-tight leading-snug">
+                {settings.schoolName || 'SMP NEGERI 1 SUKAMARA'}
               </h2>
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-blue-100/80 leading-relaxed">
                 {settings.appSubtitle ||
-                  'Sistem Informasi Manajemen Absensi, Penilaian, dan Pembinaan Siswa Terpadu.'}
+                  'Sistem Informasi Manajemen Absensi & Nilai Pembelajaran Terintegrasi Antar Pelajar.'}
               </p>
 
-              <div className="pt-3 flex flex-col gap-2.5 text-xs text-slate-300">
+              <div className="pt-3 flex flex-col gap-2.5 text-xs text-blue-50/90">
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                  <span>Presensi & Jurnal Pembelajaran Harian</span>
+                  <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span>Presensi &amp; Jurnal Pembelajaran Harian</span>
                 </div>
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                  <span>Penilaian Akademik & Leger Nilai Terpadu</span>
+                  <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span>Penilaian Akademik &amp; Leger Nilai Terpadu</span>
                 </div>
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                  <span>Pembinaan Wali Kelas & Bimbingan Konseling</span>
+                  <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span>Pembinaan Wali Kelas &amp; Bimbingan Konseling</span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="pt-8 mt-8 border-t border-slate-800/80 text-[11px] text-slate-400 space-y-0.5">
+          <div className="relative z-10 pt-6 mt-8 border-t border-white/15 text-[11px] text-blue-200/75 space-y-1">
             <p>
               Tahun Pelajaran: {settings.activeAcademicYear || '2026/2027'} (
               {settings.activeSemester || 'Ganjil'})
             </p>
-            {settings.principalName && (
-              <p>Kepala Sekolah: {settings.principalName}</p>
-            )}
+            {settings.principalName && <p>Kepala Sekolah: {settings.principalName}</p>}
           </div>
         </div>
 
-        {/* Right Side: Clean Production Login Form */}
-        <div className="md:col-span-7 p-8 sm:p-10 flex flex-col justify-center bg-white text-slate-900">
-          <div className="w-full max-w-sm mx-auto">
-            <div className="flex items-center justify-between mb-6">
+        {/* Right Side: Clean White Login Form Panel */}
+        <div className="md:col-span-7 p-8 sm:p-11 flex flex-col justify-center bg-white text-slate-900">
+          <div className="w-full max-w-[390px] mx-auto">
+            <div className="flex items-center justify-between gap-3 mb-7">
               <div>
-                <h3 className="text-xl font-bold text-slate-900 tracking-tight">Masuk ke Portal</h3>
+                <h3 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                  Masuk ke Portal
+                </h3>
                 <p className="text-xs text-slate-500 mt-1">
                   Silakan masuk menggunakan akun resmi sekolah Anda
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100/90 text-blue-600 flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-5 h-5" />
               </div>
             </div>
 
             {errorMessage && (
-              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs leading-relaxed">
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs leading-relaxed">
                 {errorMessage}
               </div>
             )}
@@ -125,7 +347,7 @@ export const LoginView: React.FC = () => {
                   Email atau Username
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="login-identifier"
                     type="text"
@@ -134,7 +356,7 @@ export const LoginView: React.FC = () => {
                     required
                     autoComplete="username"
                     placeholder="Masukkan email atau username"
-                    className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-900 placeholder:text-slate-400"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
                   />
                 </div>
               </div>
@@ -147,7 +369,7 @@ export const LoginView: React.FC = () => {
                   Kata Sandi
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
@@ -156,13 +378,13 @@ export const LoginView: React.FC = () => {
                     required
                     autoComplete="current-password"
                     placeholder="Masukkan kata sandi"
-                    className="w-full pl-9 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-900 placeholder:text-slate-400"
+                    className="w-full pl-10 pr-10 py-2.5 text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -172,7 +394,7 @@ export const LoginView: React.FC = () => {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-2.5 px-4 mt-2 bg-blue-700 hover:bg-blue-800 text-white font-semibold text-sm rounded-lg transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="w-full py-3 px-4 mt-2 bg-[#1254f5] hover:bg-[#0d44cc] active:scale-[0.99] text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <span>{isLoading ? 'Memverifikasi...' : 'Masuk'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -187,6 +409,28 @@ export const LoginView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Subtle Slideshow Indicators when multiple background photos are configured */}
+      {bgPhotos.length > 1 && (
+        <div
+          className="relative z-20 mt-6 flex items-center gap-2"
+          aria-label="Navigasi foto latar belakang"
+        >
+          {bgPhotos.map((_, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setActivePhotoIndex(idx)}
+              aria-label={`Tampilkan foto latar ${idx + 1}`}
+              className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                idx === activePhotoIndex
+                  ? 'w-7 bg-blue-400 shadow-sm shadow-blue-400/50'
+                  : 'w-2 bg-white/30 hover:bg-white/55'
+              }`}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

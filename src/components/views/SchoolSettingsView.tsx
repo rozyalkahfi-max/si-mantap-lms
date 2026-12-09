@@ -12,15 +12,20 @@ import {
   Lock,
   Unlock,
   AlertCircle,
-  FileJson,
   Layers,
   Calendar,
   Users,
   GraduationCap,
-  BookOpen
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  Monitor,
+  Clock,
+  Sparkles,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { SchoolSettings } from '../../types';
+import { compressImageFile } from '../../utils/imageHelper';
 
 export const SchoolSettingsView: React.FC = () => {
   const {
@@ -40,17 +45,31 @@ export const SchoolSettingsView: React.FC = () => {
     bkAssignments,
   } = useSchool();
 
-  const [formData, setFormData] = useState<SchoolSettings>({ ...settings });
+  const [formData, setFormData] = useState<SchoolSettings>({
+    ...settings,
+    loginBackgroundPhotos: settings.loginBackgroundPhotos || [],
+    loginBackgroundShadow: settings.loginBackgroundShadow ?? 74,
+    loginSlideshowSeconds: settings.loginSlideshowSeconds ?? 6,
+    logoDashboardUrl: settings.logoDashboardUrl || '',
+  });
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<{ fileName: string; content: string } | null>(null);
 
   useEffect(() => {
-    setFormData({ ...settings });
+    setFormData({
+      ...settings,
+      loginBackgroundPhotos: settings.loginBackgroundPhotos || [],
+      loginBackgroundShadow: settings.loginBackgroundShadow ?? 74,
+      loginSlideshowSeconds: settings.loginSlideshowSeconds ?? 6,
+      logoDashboardUrl: settings.logoDashboardUrl || '',
+    });
   }, [settings]);
 
-  const handleChange = (field: keyof SchoolSettings, val: string) => {
+  const handleChange = (field: keyof SchoolSettings, val: string | number) => {
     setFormData((prev) => ({ ...prev, [field]: val }));
   };
 
@@ -61,16 +80,123 @@ export const SchoolSettingsView: React.FC = () => {
     setTimeout(() => setSaveSuccess(false), 3000);
   };
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>, field: 'logoSchoolUrl' | 'logoAppUrl') => {
+  const handleSaveVisualsNow = () => {
+    updateSettings(formData);
+    setSaveSuccess(true);
+    setTimeout(() => setSaveSuccess(false), 3000);
+  };
+
+  const handleLogoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'logoSchoolUrl' | 'logoAppUrl' | 'logoDashboardUrl'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setIsProcessingImage(true);
+    setUploadNotice(null);
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      setFormData((prev) => ({ ...prev, [field]: result }));
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 360,
+        maxHeight: 360,
+        mimeType: 'image/png',
+      });
+      const updated = { ...formData, [field]: compressed };
+      setFormData(updated);
+      updateSettings({ [field]: compressed });
+      setUploadNotice({
+        type: 'success',
+        message:
+          field === 'logoDashboardUrl'
+            ? 'Logo di dalam aplikasi (setelah login) berhasil diunggah dan langsung diterapkan.'
+            : field === 'logoAppUrl'
+            ? 'Logo halaman login berhasil diunggah dan langsung disimpan.'
+            : 'Logo resmi sekolah berhasil diunggah dan langsung disimpan.',
+      });
+    } catch (err: any) {
+      setUploadNotice({
+        type: 'error',
+        message: err?.message || 'Gagal memproses berkas logo.',
+      });
+    } finally {
+      setIsProcessingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveLogo = (field: 'logoSchoolUrl' | 'logoAppUrl' | 'logoDashboardUrl') => {
+    setFormData((prev) => ({ ...prev, [field]: '' }));
+    updateSettings({ [field]: '' });
+    setUploadNotice({
+      type: 'success',
+      message: 'Logo berhasil dihapus.',
+    });
+  };
+
+  const handleLoginBgPhotosUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const currentPhotos = formData.loginBackgroundPhotos || [];
+    const maxPhotos = 6;
+    const remainingSlots = maxPhotos - currentPhotos.length;
+
+    if (remainingSlots <= 0) {
+      setUploadNotice({
+        type: 'error',
+        message: `Maksimal ${maxPhotos} foto background halaman login. Hapus salah satu foto terlebih dahulu untuk menambah foto baru.`,
+      });
+      e.target.value = '';
+      return;
+    }
+
+    const selectedFiles = files.slice(0, remainingSlots);
+    setIsProcessingImage(true);
+    setUploadNotice(null);
+
+    try {
+      const compressedList: string[] = [];
+      for (const file of selectedFiles) {
+        const dataUrl = await compressImageFile(file, {
+          maxWidth: 1440,
+          maxHeight: 900,
+          quality: 0.78,
+          mimeType: 'image/jpeg',
+        });
+        compressedList.push(dataUrl);
+      }
+
+      const nextPhotos = [...currentPhotos, ...compressedList];
+      setFormData((prev) => ({ ...prev, loginBackgroundPhotos: nextPhotos }));
+      updateSettings({ loginBackgroundPhotos: nextPhotos });
+      setUploadNotice({
+        type: 'success',
+        message: `${compressedList.length} foto background halaman login berhasil diunggah & tersimpan (total ${nextPhotos.length}/${maxPhotos} foto).`,
+      });
+    } catch (err: any) {
+      setUploadNotice({
+        type: 'error',
+        message: err?.message || 'Gagal memproses foto background.',
+      });
+    } finally {
+      setIsProcessingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveBgPhoto = (index: number) => {
+    const nextPhotos = (formData.loginBackgroundPhotos || []).filter((_, i) => i !== index);
+    setFormData((prev) => ({ ...prev, loginBackgroundPhotos: nextPhotos }));
+    updateSettings({ loginBackgroundPhotos: nextPhotos });
+  };
+
+  const handleMoveBgPhoto = (index: number, direction: -1 | 1) => {
+    const list = [...(formData.loginBackgroundPhotos || [])];
+    const target = index + direction;
+    if (target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    setFormData((prev) => ({ ...prev, loginBackgroundPhotos: list }));
+    updateSettings({ loginBackgroundPhotos: list });
   };
 
   const handleRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -303,63 +429,444 @@ export const SchoolSettingsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Logo Settings */}
+        {/* Logo Settings: Logo Sekolah, Logo Halaman Login, dan Logo Khusus Di Dalam Aplikasi (Setelah Login) */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-          <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">
-            Logo Sekolah & Logo Aplikasi
-          </h3>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Pengaturan Logo Sekolah, Halaman Login &amp; Di Dalam Aplikasi
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Unggah logo khusus untuk tampilan setelah login agar menggantikan ikon teks &quot;SMP&quot; di Sidebar, Header, dan Portal.
+              </p>
+            </div>
+            {isProcessingImage && (
+              <span className="text-[11px] font-semibold text-blue-700">Memproses gambar...</span>
+            )}
+          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="p-4 border border-slate-200 rounded-xl text-center space-y-2">
-              <span className="text-xs font-semibold text-slate-800 block">Logo Resmi Sekolah</span>
+          {uploadNotice && (
+            <div
+              className={`p-3 rounded-xl text-xs border flex items-center gap-2 ${
+                uploadNotice.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {uploadNotice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{uploadNotice.message}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* 1. Logo Resmi Sekolah */}
+            <div className="p-4 border border-slate-200 rounded-xl text-center flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <span className="text-xs font-bold text-slate-800 block">
+                  Logo Resmi Sekolah
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  Digunakan pada Kop Surat, Laporan Cetak &amp; Watermark Login
+                </span>
+              </div>
               {formData.logoSchoolUrl ? (
                 <img
                   src={formData.logoSchoolUrl}
-                  alt="Logo Sekolah"
-                  className="w-20 h-20 object-contain mx-auto rounded border"
+                  alt="Logo Resmi Sekolah"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 object-contain mx-auto rounded-lg border border-slate-200 bg-slate-50 p-1.5"
                 />
               ) : (
-                <div className="w-20 h-20 bg-slate-100 rounded flex items-center justify-center mx-auto text-slate-400">
+                <div className="w-20 h-20 bg-slate-100 rounded-xl flex items-center justify-center mx-auto text-slate-400 border border-dashed border-slate-300">
                   <ImageIcon className="w-8 h-8" />
                 </div>
               )}
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-medium cursor-pointer text-slate-700">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Unggah Logo Sekolah</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleLogoUpload(e, 'logoSchoolUrl')}
-                  className="hidden"
-                />
-              </label>
+              <div className="flex items-center justify-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold cursor-pointer text-slate-700 transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Unggah</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleLogoUpload(e, 'logoSchoolUrl')}
+                    className="hidden"
+                  />
+                </label>
+                {formData.logoSchoolUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveLogo('logoSchoolUrl')}
+                    className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                    title="Hapus Logo Resmi Sekolah"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="p-4 border border-slate-200 rounded-xl text-center space-y-2">
-              <span className="text-xs font-semibold text-slate-800 block">Logo Aplikasi LMS</span>
+            {/* 2. Logo Halaman Login */}
+            <div className="p-4 border border-slate-200 rounded-xl text-center flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <span className="text-xs font-bold text-slate-800 block">
+                  Logo Halaman Login
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  Ditampilkan di kartu masuk portal sebelum login
+                </span>
+              </div>
               {formData.logoAppUrl ? (
                 <img
                   src={formData.logoAppUrl}
-                  alt="Logo Aplikasi"
-                  className="w-20 h-20 object-contain mx-auto rounded border"
+                  alt="Logo Halaman Login"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 object-contain mx-auto rounded-lg border border-slate-200 bg-slate-50 p-1.5"
                 />
               ) : (
-                <div className="w-20 h-20 bg-blue-900 text-white font-bold text-xl rounded-xl flex items-center justify-center mx-auto shadow-md">
+                <div className="w-20 h-20 bg-blue-900 text-white font-bold text-lg rounded-xl flex items-center justify-center mx-auto shadow-xs">
                   SMP
                 </div>
               )}
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-medium cursor-pointer text-slate-700">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Unggah Logo Aplikasi</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleLogoUpload(e, 'logoAppUrl')}
-                  className="hidden"
-                />
-              </label>
+              <div className="flex items-center justify-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold cursor-pointer text-slate-700 transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Unggah</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleLogoUpload(e, 'logoAppUrl')}
+                    className="hidden"
+                  />
+                </label>
+                {formData.logoAppUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveLogo('logoAppUrl')}
+                    className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                    title="Hapus Logo Halaman Login"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 3. NEW: Logo Khusus Di Dalam Aplikasi (Setelah Login) */}
+            <div className="p-4 border-2 border-blue-200 bg-blue-50/30 rounded-xl text-center flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <span className="text-xs font-bold text-blue-900 block">
+                  Logo Di Dalam Aplikasi (Setelah Login)
+                </span>
+                <span className="text-[11px] text-slate-600 block">
+                  Menggantikan logo teks &quot;SMP&quot; pada Sidebar, Header &amp; Portal
+                </span>
+              </div>
+
+              {/* Dual Preview: Sidebar Dark + Header Light */}
+              <div className="flex items-center justify-center gap-3">
+                <div
+                  className="p-2 rounded-xl bg-slate-900 border border-slate-700 flex flex-col items-center gap-1"
+                  title="Pratinjau di Sidebar Gelap"
+                >
+                  {formData.logoDashboardUrl ? (
+                    <img
+                      src={formData.logoDashboardUrl}
+                      alt="Logo Dalam Aplikasi"
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 object-contain rounded-lg bg-white/95 p-1"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 bg-blue-600 text-white font-bold text-xs rounded-lg flex items-center justify-center">
+                      SMP
+                    </div>
+                  )}
+                  <span className="text-[9px] text-slate-400">Sidebar</span>
+                </div>
+
+                <div
+                  className="p-2 rounded-xl bg-white border border-slate-200 flex flex-col items-center gap-1"
+                  title="Pratinjau di Header Terang"
+                >
+                  {formData.logoDashboardUrl ? (
+                    <img
+                      src={formData.logoDashboardUrl}
+                      alt="Logo Dalam Aplikasi"
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 object-contain rounded-lg p-0.5"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 bg-blue-900 text-white font-bold text-xs rounded-lg flex items-center justify-center">
+                      SMP
+                    </div>
+                  )}
+                  <span className="text-[9px] text-slate-500">Header</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 rounded-lg text-xs font-semibold cursor-pointer text-white shadow-2xs transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Unggah Logo Aplikasi</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleLogoUpload(e, 'logoDashboardUrl')}
+                    className="hidden"
+                  />
+                </label>
+                {formData.logoDashboardUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveLogo('logoDashboardUrl')}
+                    className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer border border-rose-200"
+                    title="Hapus Logo Di Dalam Aplikasi"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+        </div>
+
+        {/* Multi-Photo Login Background & Shadow Settings */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Monitor className="w-4 h-4 text-blue-700" />
+                <span>Foto Background Halaman Login (Multi-Foto &amp; Efek Shadow)</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Unggah beberapa foto sekolah/kegiatan (maksimal 6 foto) untuk latar belakang halaman masuk dengan shadow biru elegan dan jam-tanggal otomatis.
+              </p>
+            </div>
+            <label className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-bold cursor-pointer shadow-xs shrink-0 transition-colors">
+              <UploadCloud className="w-4 h-4" />
+              <span>
+                Unggah Foto Background ({(formData.loginBackgroundPhotos || []).length}/6)
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleLoginBgPhotosUpload}
+                disabled={isProcessingImage}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {/* Live Mini-Preview of Login Page Style */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            <div className="lg:col-span-7">
+              <p className="text-[11px] font-semibold text-slate-600 mb-2">
+                Pratinjau Tampilan Halaman Login:
+              </p>
+              <div className="relative h-52 sm:h-56 rounded-xl overflow-hidden bg-[#061438] border border-slate-800 shadow-inner flex items-center justify-center p-4">
+                {(formData.loginBackgroundPhotos || [])[0] && (
+                  <img
+                    src={(formData.loginBackgroundPhotos || [])[0]}
+                    alt="Pratinjau Background Login"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                )}
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(135deg, rgba(4,15,46,${(
+                      (formData.loginBackgroundShadow ?? 74) / 100
+                    ).toFixed(2)}) 0%, rgba(12,46,133,${(
+                      ((formData.loginBackgroundShadow ?? 74) / 100) * 0.84
+                    ).toFixed(2)}) 100%)`,
+                  }}
+                />
+                {/* Mini Top-Right Clock Pill */}
+                <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#091d4f]/80 border border-blue-400/30 text-[9px] text-white font-mono flex items-center gap-1.5">
+                  <Clock className="w-2.5 h-2.5 text-blue-200" />
+                  <span>07:30:00</span>
+                  <span className="opacity-40">|</span>
+                  <span className="font-sans">Senin, 08 Des 2026</span>
+                </div>
+                {/* Mini Split Login Card */}
+                <div className="relative z-10 w-64 h-32 rounded-lg overflow-hidden shadow-2xl border border-white/15 grid grid-cols-12 bg-white">
+                  <div className="col-span-5 bg-gradient-to-br from-[#070f26] to-[#16398c] p-2.5 flex flex-col justify-between text-white">
+                    <div className="flex items-center gap-1.5">
+                      {formData.logoAppUrl || formData.logoSchoolUrl || formData.logoDashboardUrl ? (
+                        <img
+                          src={
+                            formData.logoAppUrl ||
+                            formData.logoSchoolUrl ||
+                            formData.logoDashboardUrl
+                          }
+                          alt=""
+                          className="w-4 h-4 rounded bg-white p-0.5 object-contain"
+                        />
+                      ) : (
+                        <div className="w-4 h-4 rounded bg-blue-600 text-[6px] font-bold flex items-center justify-center">
+                          SMP
+                        </div>
+                      )}
+                      <span className="text-[7px] font-bold truncate">
+                        {formData.appName || 'SI MANTAP'}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[7px] font-extrabold uppercase leading-tight line-clamp-2">
+                        {formData.schoolName || 'SMP NEGERI 1 SUKAMARA'}
+                      </div>
+                      <div className="w-12 h-1 rounded bg-blue-300/40" />
+                      <div className="w-10 h-1 rounded bg-blue-300/30" />
+                    </div>
+                  </div>
+                  <div className="col-span-7 p-3 flex flex-col justify-center gap-1.5">
+                    <div className="text-[8px] font-bold text-slate-900">Masuk ke Portal</div>
+                    <div className="h-4 rounded bg-blue-50 border border-blue-100" />
+                    <div className="h-4 rounded bg-blue-50 border border-blue-100" />
+                    <div className="h-4 rounded bg-blue-600 mt-0.5" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Shadow & Slideshow Controls */}
+            <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                      Ketebalan Shadow Background
+                    </span>
+                    <span className="font-mono font-bold text-blue-700">
+                      {formData.loginBackgroundShadow ?? 74}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={45}
+                    max={90}
+                    step={1}
+                    value={formData.loginBackgroundShadow ?? 74}
+                    onChange={(e) =>
+                      handleChange('loginBackgroundShadow', Number(e.target.value))
+                    }
+                    className="w-full accent-blue-700 cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                    <span>Foto Lebih Terang (45%)</span>
+                    <span>Shadow Lebih Pekat (90%)</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Durasi Pergantian Foto Otomatis (Slideshow)
+                  </label>
+                  <select
+                    value={formData.loginSlideshowSeconds ?? 6}
+                    onChange={(e) =>
+                      handleChange('loginSlideshowSeconds', Number(e.target.value))
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-semibold focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  >
+                    <option value={4}>Setiap 4 Detik</option>
+                    <option value={6}>Setiap 6 Detik (Disarankan)</option>
+                    <option value={8}>Setiap 8 Detik</option>
+                    <option value={12}>Setiap 12 Detik</option>
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSaveVisualsNow}
+                className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Terapkan Shadow &amp; Tampilan Login</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Uploaded Photos Grid */}
+          {(formData.loginBackgroundPhotos || []).length === 0 ? (
+            <div className="p-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center space-y-1.5">
+              <ImageIcon className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-xs font-semibold text-slate-700">
+                Belum Ada Foto Background yang Diunggah
+              </p>
+              <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                Klik tombol &quot;Unggah Foto Background&quot; di atas untuk memilih 1 hingga 6 foto gedung sekolah atau kegiatan siswa. Foto otomatis disesuaikan dengan shadow biru modern.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {(formData.loginBackgroundPhotos || []).map((photo, idx, arr) => (
+                <div
+                  key={`${idx}-${photo.slice(0, 24)}`}
+                  className="group relative rounded-xl overflow-hidden border border-slate-200 bg-slate-900 shadow-2xs"
+                >
+                  <div className="relative aspect-[16/10] w-full overflow-hidden">
+                    <img
+                      src={photo}
+                      alt={`Foto Background ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background: `linear-gradient(135deg, rgba(4,15,46,${(
+                          (formData.loginBackgroundShadow ?? 74) / 140
+                        ).toFixed(2)}) 0%, rgba(12,46,133,${(
+                          (formData.loginBackgroundShadow ?? 74) / 180
+                        ).toFixed(2)}) 100%)`,
+                      }}
+                    />
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-slate-950/75 text-white text-[10px] font-mono font-bold">
+                      Foto #{idx + 1}
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-2 bg-white flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveBgPhoto(idx, -1)}
+                        className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                        title="Geser ke kiri"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === arr.length - 1}
+                        onClick={() => handleMoveBgPhoto(idx, 1)}
+                        className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                        title="Geser ke kanan"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBgPhoto(idx)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end">

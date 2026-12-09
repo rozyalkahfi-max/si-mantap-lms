@@ -323,6 +323,10 @@ export interface SchoolSettings {
   principalNip: string;
   logoSchoolUrl: string;
   logoAppUrl: string;
+  logoDashboardUrl?: string;
+  loginBackgroundPhotos?: string[];
+  loginBackgroundShadow?: number;
+  loginSlideshowSeconds?: number;
 }
 
 export interface SystemNotification {

@@ -55,9 +55,20 @@ export const PortalSelectionModal: React.FC<PortalSelectionModalProps> = ({
           )}
 
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-base shadow-sm">
-              SMP
-            </div>
+            {settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl ? (
+              <div className="w-11 h-11 rounded-xl bg-white/95 p-1.5 flex items-center justify-center shadow-sm shrink-0">
+                <img
+                  src={settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl}
+                  alt={settings.appName || 'Logo Aplikasi'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-base shadow-sm shrink-0">
+                SMP
+              </div>
+            )}
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-blue-300">

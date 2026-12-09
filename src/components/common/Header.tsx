@@ -100,9 +100,20 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-blue-900 flex items-center justify-center text-white font-bold text-sm tracking-wider shadow-xs">
-            SMP
-          </div>
+          {settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl ? (
+            <div className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-200/80 p-1 flex items-center justify-center shadow-2xs shrink-0">
+              <img
+                src={settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl}
+                alt={settings.appName || 'Logo Aplikasi'}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
+          ) : (
+            <div className="w-8 h-8 rounded-lg bg-blue-900 flex items-center justify-center text-white font-bold text-sm tracking-wider shadow-xs shrink-0">
+              SMP
+            </div>
+          )}
           <div className="hidden sm:block">
             <span className="font-bold text-slate-900 text-sm tracking-tight whitespace-nowrap block">
               {settings.appName}

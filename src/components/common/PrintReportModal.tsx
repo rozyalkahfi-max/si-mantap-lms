@@ -80,12 +80,23 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
           <div id="printable-area" className="bg-white w-full max-w-[210mm] p-10 sm:p-14 shadow-lg border border-slate-300 text-slate-900 print:shadow-none print:border-none print:p-0">
             {/* Kop Surat Resmi */}
             <div className="flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-6 relative">
-              <div className="w-16 h-16 shrink-0 flex items-center justify-center bg-blue-900 text-white rounded-lg font-bold text-xl tracking-wider">
-                SMP
-              </div>
+              {settings.logoSchoolUrl || settings.logoDashboardUrl || settings.logoAppUrl ? (
+                <div className="w-16 h-16 shrink-0 flex items-center justify-center">
+                  <img
+                    src={settings.logoSchoolUrl || settings.logoDashboardUrl || settings.logoAppUrl}
+                    alt="Logo Sekolah"
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-16 h-16 shrink-0 flex items-center justify-center bg-blue-900 text-white rounded-lg font-bold text-xl tracking-wider">
+                  SMP
+                </div>
+              )}
               <div className="text-center flex-1 px-4">
                 <p className="text-xs uppercase tracking-widest font-semibold text-slate-600">
-                  PEMERINTAH PROVINSI DAERAH KHUSUS IBUKOTA JAKARTA
+                  PEMERINTAH KABUPATEN / KOTA
                 </p>
                 <p className="text-xs uppercase tracking-wider font-semibold text-slate-600">
                   DINAS PENDIDIKAN DAN KEBUDAYAAN
@@ -100,9 +111,20 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                   NPSN: {settings.npsn} · Akreditasi: {settings.accreditation} · Email: {settings.email}
                 </p>
               </div>
-              <div className="w-16 h-16 shrink-0 flex items-center justify-center border border-slate-300 rounded-lg text-slate-400 text-[10px] text-center font-medium">
-                Logo Sekolah
-              </div>
+              {settings.logoDashboardUrl || settings.logoAppUrl ? (
+                <div className="w-16 h-16 shrink-0 flex items-center justify-center">
+                  <img
+                    src={settings.logoDashboardUrl || settings.logoAppUrl}
+                    alt="Logo Aplikasi"
+                    referrerPolicy="no-referrer"
+                    className="w-14 h-14 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-16 h-16 shrink-0 flex items-center justify-center border border-slate-300 rounded-lg text-slate-400 text-[10px] text-center font-medium">
+                  Logo Sekolah
+                </div>
+              )}
             </div>
 
             {/* Garis Ganda Kop Surat */}

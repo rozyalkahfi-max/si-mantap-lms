@@ -38,6 +38,10 @@ export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
   principalNip: '',
   logoSchoolUrl: '',
   logoAppUrl: '',
+  logoDashboardUrl: '',
+  loginBackgroundPhotos: [],
+  loginBackgroundShadow: 74,
+  loginSlideshowSeconds: 6,
 };
 
 /**
