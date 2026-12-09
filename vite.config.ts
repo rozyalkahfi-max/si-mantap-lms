@@ -2,13 +2,43 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const pickEnv = (...keys: string[]): string => {
+    for (const key of keys) {
+      const val = (process.env[key] || fileEnv[key] || '').trim();
+      if (val) return val;
+    }
+    return '';
+  };
+
+  // Support both Vite-prefixed and Vercel/Supabase-integration public env names
+  const resolvedSupabaseUrl = pickEnv(
+    'VITE_SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'SUPABASE_URL'
+  );
+  const resolvedSupabaseAnonKey = pickEnv(
+    'VITE_SUPABASE_ANON_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+    'SUPABASE_ANON_KEY',
+    'SUPABASE_PUBLISHABLE_KEY'
+  );
+
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      __RESOLVED_SUPABASE_URL__: JSON.stringify(resolvedSupabaseUrl),
+      __RESOLVED_SUPABASE_ANON_KEY__: JSON.stringify(resolvedSupabaseAnonKey),
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

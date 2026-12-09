@@ -19,12 +19,22 @@ export type SchoolCollectionKey =
   | 'notifications'
   | 'activity_logs';
 
+declare const __RESOLVED_SUPABASE_URL__: string | undefined;
+declare const __RESOLVED_SUPABASE_ANON_KEY__: string | undefined;
+
 const TABLE_NAME = 'school_app_store';
 const cleanEnv = (val?: string): string =>
   (val || '').trim().replace(/^['"]|['"]$/g, '').trim();
 
-const SUPABASE_URL = cleanEnv(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '');
-const SUPABASE_ANON_KEY = cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY);
+const SUPABASE_URL = cleanEnv(
+  import.meta.env.VITE_SUPABASE_URL ||
+    (typeof __RESOLVED_SUPABASE_URL__ !== 'undefined' ? __RESOLVED_SUPABASE_URL__ : '')
+).replace(/\/+$/, '');
+
+const SUPABASE_ANON_KEY = cleanEnv(
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+    (typeof __RESOLVED_SUPABASE_ANON_KEY__ !== 'undefined' ? __RESOLVED_SUPABASE_ANON_KEY__ : '')
+);
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
