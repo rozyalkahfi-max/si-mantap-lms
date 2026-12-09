@@ -24,10 +24,12 @@ import {
   X,
   Layers,
   FileDown,
+  Shield,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
 import { UserRole } from '../../types';
+import { getTeacherPicketSchedules, getIndonesianDayName } from '../../utils/teacherScheduleHelper';
 
 interface SidebarProps {
   currentMenu: string;
@@ -56,7 +58,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
 }) => {
   const { currentUser, activeRole } = useAuth();
-  const { settings, priorityBkStudents, students, teachers, classes, subjects, getBKAssignedStudents } = useSchool();
+  const {
+    settings,
+    priorityBkStudents,
+    students,
+    teachers,
+    classes,
+    subjects,
+    getBKAssignedStudents,
+    picketSchedules,
+    picketJournals,
+  } = useSchool();
 
   // Scoped BK priority count using resolved counselor identifier (works for teacherCode, username, id, or name)
   const bkIdentifier = currentUser?.teacherCode || currentUser?.username || currentUser?.id || currentUser?.name || '';
@@ -73,6 +85,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         (currentUser?.name && c.homeroomTeacherName?.toLowerCase().trim() === currentUser.name.toLowerCase().trim())
     )?.classId ||
     '';
+
+  // Connected teacher picket schedule resolution (auto-shows menu when teacher exists in Master Jadwal Piket)
+  const myPicketSchedules = getTeacherPicketSchedules(picketSchedules, currentUser, teachers);
+  const hasMyPicket = myPicketSchedules.length > 0;
+  const todayDay = getIndonesianDayName();
+  const isPicketToday = myPicketSchedules.some((p) => p.day === todayDay);
+  const walasPicketReportCount = resolvedWalasClassId
+    ? picketJournals.filter(
+        (j) => (j.classId || '').toUpperCase() === resolvedWalasClassId.toUpperCase()
+      ).length
+    : 0;
 
   const getMenuSections = (): MenuSection[] => {
     switch (activeRole) {
@@ -98,6 +121,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               { id: 'admin_bk_assignment', label: 'Pembagian Siswa BK', icon: ShieldAlert, badge: 'Khusus BK', badgeColor: 'bg-emerald-600 text-white' },
               { id: 'import_excel', label: 'Import Excel Massal', icon: FileSpreadsheet },
               { id: 'schedule', label: 'Jadwal Pembelajaran', icon: CalendarDays },
+              {
+                id: 'piket',
+                label: 'Jadwal Piket Guru',
+                icon: Shield,
+                badge: picketSchedules.length || undefined,
+                badgeColor: 'bg-amber-500 text-slate-950 font-bold',
+              },
               { id: 'users', label: 'Manajemen Pengguna', icon: UserCog },
             ],
           },
@@ -121,6 +151,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title: 'Supervisi Jadwal & KBM',
             items: [
               { id: 'schedule', label: 'Semua Jadwal Pembelajaran', icon: CalendarDays },
+              {
+                id: 'piket',
+                label: 'Jadwal Piket Guru',
+                icon: Shield,
+                badge: picketJournals.length || undefined,
+                badgeColor: 'bg-amber-500 text-slate-950 font-bold',
+              },
               { id: 'monitoring', label: 'Monitoring Kelas Hari Ini', icon: Activity },
               { id: 'academic_analytics', label: 'Analisis Hasil Belajar', icon: BarChart3 },
             ],
@@ -140,6 +177,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
             items: [
               { id: 'guru_dash', label: 'Dashboard Guru', icon: LayoutDashboard },
               { id: 'guru_schedule', label: 'Jadwal Mengajar Saya', icon: CalendarDays },
+              ...(hasMyPicket
+                ? [
+                    {
+                      id: 'piket',
+                      label: 'Jadwal Piket Guru',
+                      icon: Shield,
+                      badge: isPicketToday ? 'Hari Ini' : myPicketSchedules.length,
+                      badgeColor: isPicketToday
+                        ? 'bg-amber-500 text-slate-950 font-bold'
+                        : 'bg-blue-500 text-white',
+                    },
+                  ]
+                : []),
             ],
           },
           {
@@ -164,6 +214,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
             items: [
               { id: 'wali_dash', label: 'Dashboard Wali Kelas', icon: LayoutDashboard },
               { id: 'wali_students', label: `Data Siswa Kelas ${resolvedWalasClassId}`, icon: GraduationCap },
+              ...(hasMyPicket
+                ? [
+                    {
+                      id: 'piket',
+                      label: 'Jadwal Piket Guru',
+                      icon: Shield,
+                      badge: isPicketToday ? 'Hari Ini' : walasPicketReportCount || myPicketSchedules.length,
+                      badgeColor: 'bg-amber-500 text-slate-950 font-bold',
+                    },
+                  ]
+                : resolvedWalasClassId
+                ? [
+                    {
+                      id: 'piket',
+                      label: 'Laporan Piket Kelas',
+                      icon: Shield,
+                      badge: walasPicketReportCount || undefined,
+                      badgeColor: 'bg-amber-500 text-slate-950 font-bold',
+                    },
+                  ]
+                : []),
             ],
           },
           {
@@ -197,6 +268,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {
             items: [
               { id: 'bk_dash', label: 'Dashboard BK', icon: LayoutDashboard },
+              ...(hasMyPicket
+                ? [
+                    {
+                      id: 'piket',
+                      label: 'Jadwal Piket Guru',
+                      icon: Shield,
+                      badge: isPicketToday ? 'Hari Ini' : myPicketSchedules.length,
+                      badgeColor: 'bg-amber-500 text-slate-950 font-bold',
+                    },
+                  ]
+                : []),
               {
                 id: 'bk_priority',
                 label: 'Siswa Prioritas (>30 Poin)',

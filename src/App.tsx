@@ -32,6 +32,7 @@ import { WaliAttendanceView } from './components/views/WaliAttendanceView';
 import { WaliClassReportsView } from './components/views/WaliClassReportsView';
 import { AdminBKAssignmentView } from './components/views/AdminBKAssignmentView';
 import { GuidanceReportView } from './components/views/GuidanceReportView';
+import { PicketView } from './components/views/PicketView';
 import { PortalSelectionModal } from './components/common/PortalSelectionModal';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 
@@ -129,6 +130,7 @@ const MainLayout: React.FC = () => {
           ? 'Jadwal Pembelajaran Terpadu'
           : 'Jadwal Mengajar Saya',
       guru_schedule: 'Jadwal Mengajar Saya',
+      piket: 'Jadwal Piket Guru & Jurnal Piket',
       attendance: 'Absensi Siswa (Presensi Sesi)',
       attendance_recap: 'Rekapitulasi Kehadiran Siswa',
       wali_attendance: 'Rekap Kehadiran Siswa Kelas (Kiriman Guru Mapel)',
@@ -216,10 +218,12 @@ const MainLayout: React.FC = () => {
         }
         return <ExcelImportView />;
 
-      // Schedules
+      // Schedules & Picket
       case 'schedule':
       case 'guru_schedule':
         return <ScheduleView onNavigate={setCurrentMenu} />;
+      case 'piket':
+        return <PicketView />;
 
       // Academic Analytics for Kepsek (and others)
       case 'academic_analytics':

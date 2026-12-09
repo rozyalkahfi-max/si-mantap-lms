@@ -17,7 +17,9 @@ export type SchoolCollectionKey =
   | 'bk_assignments'
   | 'attitudes'
   | 'notifications'
-  | 'activity_logs';
+  | 'activity_logs'
+  | 'picket_schedules'
+  | 'picket_journals';
 
 declare const __RESOLVED_SUPABASE_URL__: string | undefined;
 declare const __RESOLVED_SUPABASE_ANON_KEY__: string | undefined;

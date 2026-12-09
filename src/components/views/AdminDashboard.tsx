@@ -15,6 +15,7 @@ import {
   Download,
   Settings,
   Lock,
+  Shield,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -29,6 +30,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
     classes,
     subjects,
     schedules,
+    picketSchedules,
     activityLogs,
     clearAllExceptAdmin,
     exportDataBackup,
@@ -319,6 +321,22 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
               </div>
             </div>
             <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
+          </button>
+
+          <button
+            onClick={() => onNavigate('piket')}
+            className="w-full p-3 rounded-lg border border-amber-200 bg-amber-50/40 hover:border-amber-500 hover:bg-amber-50 text-left transition-colors flex items-center justify-between text-xs group"
+          >
+            <div className="flex items-center gap-2.5">
+              <Shield className="w-4 h-4 text-amber-600" />
+              <div>
+                <span className="font-semibold text-amber-950 block group-hover:text-amber-700">
+                  Jadwal Piket Guru ({picketSchedules.length})
+                </span>
+                <span className="text-[10px] text-amber-700">Upload/Download master & jurnal piket</span>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-amber-500 group-hover:text-amber-700" />
           </button>
 
           <button

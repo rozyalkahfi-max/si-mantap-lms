@@ -1,4 +1,4 @@
-import { Teacher, ScheduleItem, UserAccount } from '../types';
+import { Teacher, ScheduleItem, UserAccount, PicketScheduleItem, PicketJournalEntry, PicketDay } from '../types';
 import { consolidateScheduleItems, ConsolidatedScheduleItem } from './scheduleConsolidator';
 
 /**
@@ -204,4 +204,116 @@ export function getTeacherTaughtClasses(
   const teacherSchedules = getTeacherSchedules(schedules, currentUser, teachers);
   const classes = Array.from(new Set(teacherSchedules.map((s) => s.classId.toUpperCase())));
   return classes.sort();
+}
+
+/**
+ * Returns the Indonesian school day name ('Senin'..'Sabtu') for a Date or YYYY-MM-DD string.
+ * Sundays default to 'Senin' when fallbackMonday is true.
+ */
+export function getIndonesianDayName(dateInput?: Date | string, fallbackMonday = true): PicketDay {
+  let d: Date;
+  if (!dateInput) {
+    d = new Date();
+  } else if (typeof dateInput === 'string') {
+    const parts = dateInput.split('-').map(Number);
+    d = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date(dateInput);
+  } else {
+    d = dateInput;
+  }
+  const map: Record<number, PicketDay> = {
+    1: 'Senin',
+    2: 'Selasa',
+    3: 'Rabu',
+    4: 'Kamis',
+    5: 'Jumat',
+    6: 'Sabtu',
+  };
+  return map[d.getDay()] || (fallbackMonday ? 'Senin' : 'Sabtu');
+}
+
+/**
+ * Strictly filters Jadwal Piket Guru so a teacher ONLY sees their own duty shifts.
+ * Matches by teacherUsername / teacherId / exact normalized teacherName and blocks cross-teacher leakage.
+ */
+export function getTeacherPicketSchedules(
+  picketSchedules: PicketScheduleItem[],
+  currentUser: UserAccount | null | undefined,
+  teachers: Teacher[] = []
+): PicketScheduleItem[] {
+  if (!currentUser || !Array.isArray(picketSchedules) || picketSchedules.length === 0) return [];
+
+  const { teacherCode, teacherName, teacher } = resolveTeacherProfile(currentUser, teachers);
+
+  const validUsernames = new Set<string>();
+  if (currentUser.username) validUsernames.add(currentUser.username.trim().toLowerCase());
+  if (teacher?.username) validUsernames.add(teacher.username.trim().toLowerCase());
+
+  const validIds = new Set<string>();
+  if (teacher?.id) validIds.add(teacher.id.trim().toLowerCase());
+  if (currentUser.id) validIds.add(currentUser.id.replace(/^USR_/, '').trim().toLowerCase());
+
+  const validNames = new Set<string>();
+  if (teacherName) validNames.add(teacherName.trim().toLowerCase());
+  if (teacher?.name) validNames.add(teacher.name.trim().toLowerCase());
+  if (currentUser.name) validNames.add(currentUser.name.trim().toLowerCase());
+
+  const validNormNames = new Set<string>();
+  validNames.forEach((n) => {
+    const norm = normalizePersonName(n);
+    if (norm.length >= 3) validNormNames.add(norm);
+  });
+
+  const validCodes = new Set<string>();
+  if (teacherCode) validCodes.add(teacherCode.trim().toLowerCase());
+  if (teacher?.teacherCode) validCodes.add(teacher.teacherCode.trim().toLowerCase());
+
+  return picketSchedules.filter((p) => {
+    const pUser = (p.teacherUsername || '').trim().toLowerCase();
+    const pId = (p.teacherId || '').trim().toLowerCase();
+    const pName = (p.teacherName || '').trim().toLowerCase();
+    const normPName = normalizePersonName(pName);
+    const pCode = (p.teacherCode || '').trim().toLowerCase();
+
+    if (pUser && validUsernames.has(pUser)) return true;
+    if (pId && validIds.has(pId)) return true;
+    if (pName && validNames.has(pName)) return true;
+    if (normPName.length >= 3 && validNormNames.has(normPName)) return true;
+
+    // Reject if picket item explicitly names a DIFFERENT teacher
+    if (normPName.length >= 3 && validNormNames.size > 0) return false;
+
+    if (pCode && validCodes.has(pCode)) return true;
+    return false;
+  });
+}
+
+/**
+ * Strictly filters Jurnal Piket entries authored by the logged-in teacher.
+ */
+export function getTeacherPicketJournals(
+  journals: PicketJournalEntry[],
+  currentUser: UserAccount | null | undefined,
+  teachers: Teacher[] = []
+): PicketJournalEntry[] {
+  if (!currentUser || !Array.isArray(journals) || journals.length === 0) return [];
+
+  const { teacherName, teacher } = resolveTeacherProfile(currentUser, teachers);
+
+  const validUsernames = new Set<string>();
+  if (currentUser.username) validUsernames.add(currentUser.username.trim().toLowerCase());
+  if (teacher?.username) validUsernames.add(teacher.username.trim().toLowerCase());
+
+  const validNormNames = new Set<string>();
+  [teacherName, teacher?.name, currentUser.name].forEach((n) => {
+    const norm = normalizePersonName(n || '');
+    if (norm.length >= 3) validNormNames.add(norm);
+  });
+
+  return journals.filter((j) => {
+    const jUser = (j.teacherUsername || '').trim().toLowerCase();
+    const normJName = normalizePersonName(j.teacherName || '');
+    if (jUser && validUsernames.has(jUser)) return true;
+    if (normJName.length >= 3 && validNormNames.has(normJName)) return true;
+    return false;
+  });
 }

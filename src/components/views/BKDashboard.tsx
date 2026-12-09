@@ -15,12 +15,14 @@ import {
   UserCheck,
   BookOpen,
   FileDown,
+  Shield,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { isTeacherBK } from '../../utils/storage';
 import { StatCard } from '../common/StatCard';
 import { DonutChart } from '../common/InteractiveCharts';
+import { getTeacherPicketSchedules, getIndonesianDayName } from '../../utils/teacherScheduleHelper';
 
 export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
@@ -29,9 +31,16 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
     violations,
     getBKAssignedClasses,
     getBKAssignedStudents,
-    teachers
+    teachers,
+    picketSchedules,
   } = useSchool();
   const { currentUser } = useAuth();
+
+  const myPicketSchedules = useMemo(
+    () => getTeacherPicketSchedules(picketSchedules, currentUser, teachers),
+    [picketSchedules, currentUser, teachers]
+  );
+  const todayDayName = getIndonesianDayName();
 
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedClassFilter, setSelectedClassFilter] = useState('ALL');
@@ -144,6 +153,34 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
           </button>
         </div>
       </div>
+
+      {/* Personal Jadwal Piket Guru Strip (if Guru BK is listed in Master Jadwal Piket) */}
+      {myPicketSchedules.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <Shield className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="font-bold text-amber-950">Jadwal Piket Guru Saya</h4>
+              <p className="text-amber-800 mt-0.5">
+                {myPicketSchedules
+                  .map((p) => `${p.day} (Jam Ke-${p.period})${p.day === todayDayName ? ' — Hari Ini' : ''}`)
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+              } catch {}
+              onNavigate('piket');
+            }}
+            className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer shrink-0"
+          >
+            Buka Jurnal Piket →
+          </button>
+        </div>
+      )}
 
       {/* Automatic Red Warning Banner for BK Priority Cases (>30-50+ points) */}
       {totalPriority > 0 && (

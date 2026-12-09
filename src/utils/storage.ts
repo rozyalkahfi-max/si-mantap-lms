@@ -16,6 +16,8 @@ import {
   ActivityLog,
   UserAccount,
   BKAssignment,
+  PicketScheduleItem,
+  PicketJournalEntry,
 } from '../types';
 
 const STORAGE_KEY_PREFIX = 'SIMANTAP_LMS_';
@@ -945,6 +947,21 @@ export class SchoolStorage {
     this.setItem('bk_assignments', assignments);
   }
 
+  // Picket Schedules & Picket Journals (Jadwal Piket Guru & Jurnal Piket)
+  static getPicketSchedules(): PicketScheduleItem[] {
+    return this.getItem<PicketScheduleItem[]>('picket_schedules', []);
+  }
+  static savePicketSchedules(items: PicketScheduleItem[]): void {
+    this.setItem('picket_schedules', items);
+  }
+
+  static getPicketJournals(): PicketJournalEntry[] {
+    return this.getItem<PicketJournalEntry[]>('picket_journals', []);
+  }
+  static savePicketJournals(entries: PicketJournalEntry[]): void {
+    this.setItem('picket_journals', entries);
+  }
+
   // Activity Logs (Clean empty start)
   static getActivityLogs(): ActivityLog[] {
     return this.getItem<ActivityLog[]>('activity_logs', []);
@@ -990,6 +1007,8 @@ export class SchoolStorage {
       this.setItem('daily_scores', []);
       this.setItem('notifications', []);
       this.setItem('bk_assignments', []);
+      this.setItem('picket_schedules', []);
+      this.setItem('picket_journals', []);
       this.setItem('activity_logs', []);
       localStorage.setItem('SIMANTAP_LMS_users', JSON.stringify([]));
       localStorage.setItem('SIMANTAP_DATA_CLEARED_V2', 'true');
@@ -1020,6 +1039,8 @@ export class SchoolStorage {
       bkAssignments: this.getBKAssignments(),
       attitudes: this.getAttitudes(),
       notifications: this.getNotifications(),
+      picketSchedules: this.getPicketSchedules(),
+      picketJournals: this.getPicketJournals(),
       activityLogs: this.getActivityLogs(),
     };
   }
@@ -1046,6 +1067,8 @@ export class SchoolStorage {
       if (Array.isArray(payload.bkAssignments)) this.saveBKAssignments(payload.bkAssignments);
       if (Array.isArray(payload.attitudes)) this.saveAttitudes(payload.attitudes);
       if (Array.isArray(payload.notifications)) this.saveNotifications(payload.notifications);
+      if (Array.isArray(payload.picketSchedules)) this.savePicketSchedules(payload.picketSchedules);
+      if (Array.isArray(payload.picketJournals)) this.savePicketJournals(payload.picketJournals);
       if (Array.isArray(payload.activityLogs)) this.saveActivityLogs(payload.activityLogs);
 
       // Restore user accounts if present
@@ -1097,6 +1120,8 @@ export interface FullBackupPayload {
   bkAssignments: BKAssignment[];
   attitudes: AttitudeAssessment[];
   notifications: SystemNotification[];
+  picketSchedules?: PicketScheduleItem[];
+  picketJournals?: PicketJournalEntry[];
   activityLogs: ActivityLog[];
   users?: UserAccount[];
 }

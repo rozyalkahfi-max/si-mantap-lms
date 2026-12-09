@@ -1,0 +1,2083 @@
+import React, { useState, useMemo, useRef } from 'react';
+import {
+  Shield,
+  CalendarDays,
+  Clock,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  Plus,
+  Trash2,
+  Edit2,
+  Search,
+  CheckCircle2,
+  AlertTriangle,
+  LogOut,
+  FileText,
+  X,
+  UserCheck,
+  RotateCcw,
+  ClipboardList,
+  Info,
+} from 'lucide-react';
+import { useSchool } from '../../context/SchoolContext';
+import { useAuth } from '../../context/AuthContext';
+import {
+  PicketDay,
+  PicketJournalCategory,
+  PicketJournalEntry,
+  PicketLeaveType,
+  PicketScheduleItem,
+  ViolationRecord,
+} from '../../types';
+import {
+  resolveTeacherProfile,
+  getTeacherPicketSchedules,
+  getTeacherPicketJournals,
+  getIndonesianDayName,
+  normalizePersonName,
+} from '../../utils/teacherScheduleHelper';
+import {
+  parseExcelFile,
+  generatePicketScheduleTemplate,
+  exportPicketScheduleMaster,
+  validatePicketScheduleImport,
+  exportToExcel,
+  PicketImportValidatedRow,
+  ValidationSummary,
+} from '../../utils/excel';
+
+const PICKET_DAYS: PicketDay[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+const LEAVE_TYPES: PicketLeaveType[] = [
+  'Izin Keluar Sementara',
+  'Izin Pulang Cepat',
+  'Sakit (Pulang)',
+  'Keperluan Keluarga',
+  'Lainnya',
+];
+
+const getCurrentTimeHHMM = (): string => {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+};
+
+const getTodayISO = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+export const PicketView: React.FC = () => {
+  const {
+    teachers,
+    students,
+    classes,
+    violationRules,
+    picketSchedules,
+    addPicketSchedule,
+    updatePicketSchedule,
+    deletePicketSchedule,
+    deleteAllPicketSchedules,
+    importPicketSchedulesBatch,
+    picketJournals,
+    addPicketJournal,
+    updatePicketJournal,
+    deletePicketJournal,
+    getStudentPoints,
+    settings,
+  } = useSchool();
+  const { currentUser, activeRole } = useAuth();
+
+  const isAdmin = activeRole === 'admin_operator';
+  const isKepsek = activeRole === 'kepala_sekolah';
+  const isWaliKelas = activeRole === 'wali_kelas';
+  const isTeacherRole =
+    activeRole === 'guru_mapel' || activeRole === 'wali_kelas' || activeRole === 'guru_bk';
+
+  const todayISO = getTodayISO();
+  const todayDay = getIndonesianDayName(todayISO);
+
+  const teacherProfile = useMemo(
+    () => resolveTeacherProfile(currentUser, teachers),
+    [currentUser, teachers]
+  );
+
+  // Resolve Wali Kelas homeroom class safely
+  const myWalasClassId = useMemo(() => {
+    if (!isWaliKelas || !currentUser) return '';
+    if (currentUser.classId) return currentUser.classId;
+    const normName = normalizePersonName(teacherProfile.teacherName || currentUser.name || '');
+    const matched = classes.find((c) => {
+      const normClassWalas = normalizePersonName(c.homeroomTeacherName || '');
+      if (normClassWalas.length >= 3 && normName.length >= 3) {
+        return normClassWalas === normName;
+      }
+      return (
+        c.homeroomTeacherId?.toLowerCase() === currentUser.username.toLowerCase() ||
+        (teacherProfile.teacherCode &&
+          c.homeroomTeacherId?.toLowerCase() === teacherProfile.teacherCode.toLowerCase())
+      );
+    });
+    return matched?.classId || teacherProfile.teacher?.classId || '';
+  }, [isWaliKelas, currentUser, classes, teacherProfile]);
+
+  // Strict teacher picket shifts
+  const myPicketSchedules = useMemo(
+    () => getTeacherPicketSchedules(picketSchedules, currentUser, teachers),
+    [picketSchedules, currentUser, teachers]
+  );
+
+  const hasMyPicket = myPicketSchedules.length > 0;
+
+  // Strict teacher own picket journals
+  const myPicketJournals = useMemo(
+    () => getTeacherPicketJournals(picketJournals, currentUser, teachers),
+    [picketJournals, currentUser, teachers]
+  );
+
+  // Wali Kelas integrated class picket reports (all duty teachers' reports involving students of myWalasClassId)
+  const myClassPicketReports = useMemo(() => {
+    if (!myWalasClassId) return [];
+    return picketJournals
+      .filter((j) => (j.classId || '').toUpperCase() === myWalasClassId.toUpperCase())
+      .sort((a, b) => `${b.date} ${b.incidentTime}`.localeCompare(`${a.date} ${a.incidentTime}`));
+  }, [picketJournals, myWalasClassId]);
+
+  const initialDefaultTab = (): 'jadwal' | 'jurnal' | 'walas_laporan' => {
+    try {
+      const requested = window.sessionStorage.getItem('SIMANTAP_PICKET_TAB');
+      if (requested) {
+        window.sessionStorage.removeItem('SIMANTAP_PICKET_TAB');
+        if (requested === 'jurnal' || requested === 'jadwal' || requested === 'walas_laporan') {
+          return requested;
+        }
+      }
+    } catch {}
+    if (isWaliKelas && !hasMyPicket) return 'walas_laporan';
+    return 'jadwal';
+  };
+
+  const [activeTab, setActiveTab] = useState<'jadwal' | 'jurnal' | 'walas_laporan'>(initialDefaultTab);
+  const [dayFilter, setDayFilter] = useState<string>('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [journalCategoryFilter, setJournalCategoryFilter] = useState<string>('ALL');
+  const [journalDateFilter, setJournalDateFilter] = useState<string>('');
+  const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Admin: Add/Edit Picket Schedule Modal
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState<PicketScheduleItem | null>(null);
+  const [scheduleForm, setScheduleForm] = useState<{
+    teacherSelection: string;
+    customTeacherName: string;
+    day: PicketDay;
+    period: string;
+  }>({
+    teacherSelection: '',
+    customTeacherName: '',
+    day: 'Senin',
+    period: '1-4',
+  });
+
+  // Admin: Excel Upload Modal
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importPreview, setImportPreview] = useState<ValidationSummary<PicketImportValidatedRow> | null>(null);
+  const [importMode, setImportMode] = useState<'replace' | 'append'>('replace');
+  const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
+
+  // Teacher/Admin: Input Jurnal Piket Modal
+  const [isJournalModalOpen, setIsJournalModalOpen] = useState(false);
+  const [journalForm, setJournalForm] = useState<{
+    date: string;
+    incidentTime: string;
+    picketPeriod: string;
+    category: PicketJournalCategory;
+    classId: string;
+    studentId: string;
+    leaveType: PicketLeaveType;
+    leaveReason: string;
+    escortInfo: string;
+    violationRuleId: string;
+    violationType: string;
+    violationCategory: ViolationRecord['category'];
+    violationPoints: number;
+    description: string;
+    followUp: string;
+  }>({
+    date: todayISO,
+    incidentTime: getCurrentTimeHHMM(),
+    picketPeriod: '',
+    category: 'izin_siswa',
+    classId: '',
+    studentId: '',
+    leaveType: 'Izin Pulang Cepat',
+    leaveReason: '',
+    escortInfo: '',
+    violationRuleId: '',
+    violationType: '',
+    violationCategory: 'Ringan',
+    violationPoints: 5,
+    description: '',
+    followUp: '',
+  });
+
+  const showToast = (type: 'success' | 'error', text: string) => {
+    setToastMsg({ type, text });
+    setTimeout(() => setToastMsg(null), 4500);
+  };
+
+  // Determine default picket period for a given date based on logged-in teacher's shifts
+  const getDefaultPicketPeriodForDate = (dateStr: string): string => {
+    const dayName = getIndonesianDayName(dateStr);
+    const shiftOnDay = myPicketSchedules.find((p) => p.day === dayName);
+    if (shiftOnDay) return shiftOnDay.period;
+    if (myPicketSchedules.length > 0) return myPicketSchedules[0].period;
+    return '1-8';
+  };
+
+  const openJournalModal = (presetCategory: PicketJournalCategory = 'izin_siswa', presetPeriod?: string) => {
+    const d = getTodayISO();
+    setJournalForm({
+      date: d,
+      incidentTime: getCurrentTimeHHMM(),
+      picketPeriod: presetPeriod || getDefaultPicketPeriodForDate(d),
+      category: presetCategory,
+      classId: classes[0]?.classId || '',
+      studentId: '',
+      leaveType: 'Izin Pulang Cepat',
+      leaveReason: '',
+      escortInfo: '',
+      violationRuleId: '',
+      violationType: '',
+      violationCategory: 'Ringan',
+      violationPoints: 5,
+      description: '',
+      followUp: '',
+    });
+    setIsJournalModalOpen(true);
+  };
+
+  // Students filtered by selected class inside Journal Modal
+  const modalClassStudents = useMemo(() => {
+    if (!journalForm.classId) return [];
+    return students
+      .filter((s) => s.classId.toUpperCase() === journalForm.classId.toUpperCase() && s.status === 'Aktif')
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [students, journalForm.classId]);
+
+  const handleOpenAddSchedule = () => {
+    setEditingSchedule(null);
+    setScheduleForm({
+      teacherSelection: teachers[0]?.id || 'CUSTOM',
+      customTeacherName: '',
+      day: 'Senin',
+      period: '1-4',
+    });
+    setIsScheduleModalOpen(true);
+  };
+
+  const handleOpenEditSchedule = (item: PicketScheduleItem) => {
+    setEditingSchedule(item);
+    const matched = teachers.find(
+      (t) =>
+        (item.teacherId && t.id === item.teacherId) ||
+        normalizePersonName(t.name) === normalizePersonName(item.teacherName)
+    );
+    setScheduleForm({
+      teacherSelection: matched ? matched.id : 'CUSTOM',
+      customTeacherName: matched ? '' : item.teacherName,
+      day: item.day,
+      period: item.period,
+    });
+    setIsScheduleModalOpen(true);
+  };
+
+  const handleSaveSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    const matchedTeacher = teachers.find((t) => t.id === scheduleForm.teacherSelection);
+    const finalName = matchedTeacher ? matchedTeacher.name : scheduleForm.customTeacherName.trim();
+    const cleanedPeriod = scheduleForm.period.replace(/^jam\s*ke[-\s]*/i, '').trim();
+
+    if (!finalName || !cleanedPeriod) {
+      showToast('error', 'Nama guru dan Jam Ke wajib diisi.');
+      return;
+    }
+
+    const payload: Omit<PicketScheduleItem, 'id'> = {
+      teacherId: matchedTeacher?.id,
+      teacherCode: matchedTeacher?.teacherCode,
+      teacherUsername: matchedTeacher?.username,
+      teacherName: finalName,
+      day: scheduleForm.day,
+      period: cleanedPeriod,
+      academicYear: settings.activeAcademicYear,
+      semester: settings.activeSemester,
+    };
+
+    if (editingSchedule) {
+      updatePicketSchedule(editingSchedule.id, payload);
+      showToast('success', `Jadwal piket ${finalName} berhasil diperbarui.`);
+    } else {
+      addPicketSchedule(payload);
+      showToast('success', `Jadwal piket ${finalName} (${scheduleForm.day}, Jam Ke-${cleanedPeriod}) ditambahkan.`);
+    }
+    setIsScheduleModalOpen(false);
+  };
+
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const rawRows = await parseExcelFile(file);
+      if (!rawRows || rawRows.length === 0) {
+        showToast('error', 'File Excel kosong atau tidak memiliki baris data.');
+        return;
+      }
+      const summary = validatePicketScheduleImport(rawRows, teachers);
+      setImportPreview(summary);
+    } catch (err: any) {
+      showToast('error', `Gagal membaca file Excel: ${err?.message || 'Format tidak didukung'}`);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmImport = () => {
+    if (!importPreview) return;
+    const validItems = importPreview.items
+      .filter((item) => item.isValid)
+      .map((item) => ({
+        teacherId: item.data.teacherId,
+        teacherCode: item.data.teacherCode,
+        teacherUsername: item.data.teacherUsername,
+        teacherName: item.data.teacherName,
+        day: item.data.day,
+        period: item.data.period,
+        academicYear: settings.activeAcademicYear,
+        semester: settings.activeSemester,
+      }));
+
+    if (validItems.length === 0) {
+      showToast('error', 'Tidak ada baris valid untuk diimpor.');
+      return;
+    }
+
+    const res = importPicketSchedulesBatch(validItems, importMode);
+    setImportPreview(null);
+    showToast(
+      'success',
+      `Berhasil mengimpor ${res.added} jadwal piket guru ke Supabase (${
+        importMode === 'replace' ? 'Timpa Semua' : 'Tambah Baru'
+      }).`
+    );
+  };
+
+  const handleRuleSelect = (ruleId: string) => {
+    const rule = violationRules.find((r) => r.id === ruleId);
+    if (rule) {
+      setJournalForm((prev) => ({
+        ...prev,
+        violationRuleId: ruleId,
+        violationType: rule.name,
+        violationCategory: rule.category,
+        violationPoints: rule.points,
+      }));
+    } else {
+      setJournalForm((prev) => ({
+        ...prev,
+        violationRuleId: '',
+      }));
+    }
+  };
+
+  const handleSubmitJournal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const dayName = getIndonesianDayName(journalForm.date);
+    const selectedStudent = students.find((s) => s.id === journalForm.studentId);
+
+    if (journalForm.category === 'izin_siswa') {
+      if (!journalForm.classId || !selectedStudent) {
+        showToast('error', 'Pilih Kelas dan Nama Siswa untuk laporan izin keluar/pulang.');
+        return;
+      }
+      if (!journalForm.leaveReason.trim()) {
+        showToast('error', 'Alasan izin keluar / pulang wajib diisi.');
+        return;
+      }
+    } else if (journalForm.category === 'pelanggaran_siswa') {
+      if (!journalForm.classId || !selectedStudent) {
+        showToast('error', 'Pilih Kelas dan Nama Siswa yang melanggar.');
+        return;
+      }
+      if (!journalForm.violationType.trim() || Number(journalForm.violationPoints) <= 0) {
+        showToast('error', 'Jenis pelanggaran dan poin pelanggaran (> 0) wajib diisi.');
+        return;
+      }
+      if (!journalForm.description.trim()) {
+        showToast('error', 'Kronologi kejadian pelanggaran wajib diisi.');
+        return;
+      }
+    } else {
+      if (!journalForm.description.trim()) {
+        showToast('error', 'Deskripsi kejadian di luar kelas wajib diisi.');
+        return;
+      }
+    }
+
+    const actorName = teacherProfile.teacherName || currentUser?.name || 'Guru Piket';
+    const actorCode = teacherProfile.teacherCode || currentUser?.teacherCode || currentUser?.username || 'PIKET';
+    const actorUsername = teacherProfile.teacher?.username || currentUser?.username || '';
+    const periodLabel = journalForm.picketPeriod.trim() || getDefaultPicketPeriodForDate(journalForm.date);
+
+    const isTemporaryOut =
+      journalForm.category === 'izin_siswa' && journalForm.leaveType === 'Izin Keluar Sementara';
+
+    const entryPayload: Omit<PicketJournalEntry, 'id' | 'createdAt'> = {
+      date: journalForm.date,
+      day: dayName,
+      incidentTime: journalForm.incidentTime || getCurrentTimeHHMM(),
+      picketPeriod: periodLabel,
+      teacherId: teacherProfile.teacher?.id || currentUser?.id,
+      teacherCode: actorCode,
+      teacherUsername: actorUsername,
+      teacherName: actorName,
+      category: journalForm.category,
+      studentId: selectedStudent?.id,
+      studentName: selectedStudent?.name,
+      classId: selectedStudent?.classId || (journalForm.classId || undefined),
+      leaveType: journalForm.category === 'izin_siswa' ? journalForm.leaveType : undefined,
+      leaveReason: journalForm.category === 'izin_siswa' ? journalForm.leaveReason.trim() : undefined,
+      escortInfo: journalForm.category === 'izin_siswa' ? journalForm.escortInfo.trim() || undefined : undefined,
+      returnStatus:
+        journalForm.category === 'izin_siswa'
+          ? isTemporaryOut
+            ? 'Belum Kembali'
+            : 'Pulang'
+          : undefined,
+      violationType:
+        journalForm.category === 'pelanggaran_siswa' ? journalForm.violationType.trim() : undefined,
+      violationPoints:
+        journalForm.category === 'pelanggaran_siswa' ? Number(journalForm.violationPoints) : undefined,
+      violationCategory:
+        journalForm.category === 'pelanggaran_siswa' ? journalForm.violationCategory : undefined,
+      description:
+        journalForm.category === 'izin_siswa'
+          ? journalForm.description.trim() || journalForm.leaveReason.trim()
+          : journalForm.description.trim(),
+      followUp: journalForm.followUp.trim() || undefined,
+    };
+
+    const linkedViolation: Omit<ViolationRecord, 'id'> | undefined =
+      journalForm.category === 'pelanggaran_siswa' && selectedStudent
+        ? {
+            studentId: selectedStudent.id,
+            studentName: selectedStudent.name,
+            classId: selectedStudent.classId,
+            date: journalForm.date,
+            category: journalForm.violationCategory,
+            violationType: journalForm.violationType.trim(),
+            violationName: journalForm.violationType.trim(),
+            description: `[Jurnal Piket ${dayName}, Jam Ke-${periodLabel} · Pukul ${entryPayload.incidentTime}] ${journalForm.description.trim()}`,
+            points: Number(journalForm.violationPoints),
+            reporterCode: actorCode,
+            reporterName: `${actorName} (Guru Piket)`,
+            reportedBy: `${actorName} (Guru Piket)`,
+            status: 'Pending',
+            followUp: journalForm.followUp.trim() || undefined,
+          }
+        : undefined;
+
+    addPicketJournal(entryPayload, linkedViolation);
+    setIsJournalModalOpen(false);
+    setActiveTab('jurnal');
+
+    if (journalForm.category === 'pelanggaran_siswa') {
+      showToast(
+        'success',
+        `Jurnal piket & +${journalForm.violationPoints} poin pelanggaran untuk ${selectedStudent?.name} tersimpan dan terintegrasi ke Wali Kelas & BK.`
+      );
+    } else if (journalForm.category === 'izin_siswa') {
+      showToast(
+        'success',
+        `Laporan ${journalForm.leaveType} untuk ${selectedStudent?.name} (${selectedStudent?.classId}) tersimpan dan otomatis terkirim ke Wali Kelas.`
+      );
+    } else {
+      showToast('success', 'Jurnal kejadian piket berhasil disimpan ke Supabase.');
+    }
+  };
+
+  // Filtered picket schedules for display (Admin/Kepsek see all; Teachers see their own shifts)
+  const visibleSchedules = useMemo(() => {
+    const base = isAdmin || isKepsek ? picketSchedules : myPicketSchedules;
+    const dayOrder: Record<string, number> = {
+      Senin: 1,
+      Selasa: 2,
+      Rabu: 3,
+      Kamis: 4,
+      Jumat: 5,
+      Sabtu: 6,
+    };
+    return base
+      .filter((item) => {
+        if (dayFilter !== 'ALL' && item.day !== dayFilter) return false;
+        if (searchTerm.trim()) {
+          const q = searchTerm.trim().toLowerCase();
+          return (
+            item.teacherName.toLowerCase().includes(q) ||
+            item.day.toLowerCase().includes(q) ||
+            item.period.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const dDiff = (dayOrder[a.day] || 99) - (dayOrder[b.day] || 99);
+        if (dDiff !== 0) return dDiff;
+        return a.period.localeCompare(b.period, undefined, { numeric: true });
+      });
+  }, [isAdmin, isKepsek, picketSchedules, myPicketSchedules, dayFilter, searchTerm]);
+
+  // Team on duty today (useful for teachers to know colleagues on picket today)
+  const todayDutyTeam = useMemo(
+    () =>
+      picketSchedules
+        .filter((p) => p.day === todayDay)
+        .sort((a, b) => a.period.localeCompare(b.period, undefined, { numeric: true })),
+    [picketSchedules, todayDay]
+  );
+
+  // Filtered Journals (Admin/Kepsek see all; Teachers see their own journals)
+  const visibleJournals = useMemo(() => {
+    const base = isAdmin || isKepsek ? picketJournals : myPicketJournals;
+    return base
+      .filter((j) => {
+        if (journalCategoryFilter !== 'ALL' && j.category !== journalCategoryFilter) return false;
+        if (journalDateFilter && j.date !== journalDateFilter) return false;
+        if (searchTerm.trim()) {
+          const q = searchTerm.trim().toLowerCase();
+          return (
+            (j.studentName || '').toLowerCase().includes(q) ||
+            (j.classId || '').toLowerCase().includes(q) ||
+            j.teacherName.toLowerCase().includes(q) ||
+            j.description.toLowerCase().includes(q) ||
+            (j.leaveReason || '').toLowerCase().includes(q) ||
+            (j.violationType || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => `${b.date} ${b.incidentTime}`.localeCompare(`${a.date} ${a.incidentTime}`));
+  }, [isAdmin, isKepsek, picketJournals, myPicketJournals, journalCategoryFilter, journalDateFilter, searchTerm]);
+
+  const handleExportJournalsExcel = (entries: PicketJournalEntry[], filenamePrefix: string) => {
+    const rows = entries.map((j, idx) => ({
+      No: idx + 1,
+      Hari: j.day,
+      Tanggal: j.date,
+      Jam: j.incidentTime,
+      'Jam Ke Piket': j.picketPeriod,
+      'Guru Piket': j.teacherName,
+      Kategori:
+        j.category === 'izin_siswa'
+          ? j.leaveType || 'Izin Keluar / Pulang'
+          : j.category === 'pelanggaran_siswa'
+          ? 'Pelanggaran Siswa'
+          : 'Kejadian Umum',
+      'Nama Siswa': j.studentName || '-',
+      Kelas: j.classId || '-',
+      'Alasan / Jenis Pelanggaran':
+        j.category === 'izin_siswa'
+          ? j.leaveReason || '-'
+          : j.category === 'pelanggaran_siswa'
+          ? `${j.violationType || '-'} (+${j.violationPoints || 0} Poin)`
+          : '-',
+      'Status Kembali / Penjemput':
+        j.category === 'izin_siswa'
+          ? `${j.returnStatus || '-'}${j.returnedAt ? ` (${j.returnedAt})` : ''}${j.escortInfo ? ` · ${j.escortInfo}` : ''}`
+          : '-',
+      'Kronologi / Keterangan': j.description,
+      'Tindak Lanjut': j.followUp || '-',
+    }));
+    exportToExcel(rows, 'Jurnal Piket Guru', `${filenamePrefix}_${todayISO}`);
+  };
+
+  const renderCategoryBadge = (entry: PicketJournalEntry) => {
+    if (entry.category === 'izin_siswa') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+          <LogOut className="w-3 h-3" />
+          {entry.leaveType || 'Izin Keluar / Pulang'}
+        </span>
+      );
+    }
+    if (entry.category === 'pelanggaran_siswa') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+          <AlertTriangle className="w-3 h-3" />
+          Pelanggaran (+{entry.violationPoints || 0} Poin)
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+        <ClipboardList className="w-3 h-3" />
+        Kejadian Luar Kelas
+      </span>
+    );
+  };
+
+  const myTodayShifts = myPicketSchedules.filter((p) => p.day === todayDay);
+
+  return (
+    <div className="space-y-5">
+      {/* Hidden Excel File Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        onChange={handleExcelFileChange}
+        className="hidden"
+      />
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 shadow-xs ${
+            toastMsg.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toastMsg.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+            )}
+            <span>{toastMsg.text}</span>
+          </div>
+          <button onClick={() => setToastMsg(null)} className="p-1 hover:opacity-70 cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Header Banner */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-amber-300">
+              <Shield className="w-3.5 h-3.5" />
+              Sistem Piket & Ketertiban Luar Kelas
+            </span>
+            <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono text-slate-200">
+              Hari Ini: {todayDay}, {todayISO}
+            </span>
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight mt-1">
+            Jadwal Piket Guru & Jurnal Piket Terpadu
+          </h2>
+          <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+            {isAdmin
+              ? 'Kelola master jadwal piket guru (Upload & Download Excel format Nama - Hari - Jam Ke), pantau jurnal kejadian luar kelas, izin keluar/pulang siswa, dan pelanggaran jam piket.'
+              : isKepsek
+              ? 'Supervisi langsung petugas piket harian, jurnal kejadian di luar kelas, serta laporan izin keluar/pulang dan pelanggaran siswa secara realtime.'
+              : 'Catat kejadian luar kelas, izin keluar/pulang siswa (terhubung otomatis ke Wali Kelas), serta poin pelanggaran siswa selama jam piket Anda.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isAdmin && (
+            <>
+              <button
+                onClick={() => generatePicketScheduleTemplate(teachers)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                title="Unduh template Excel (Nama - Hari - Jam Ke)"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Template Excel</span>
+              </button>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Master Piket</span>
+              </button>
+              <button
+                onClick={() => exportPicketScheduleMaster(picketSchedules)}
+                disabled={picketSchedules.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Master</span>
+              </button>
+              <button
+                onClick={handleOpenAddSchedule}
+                className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah Piket</span>
+              </button>
+            </>
+          )}
+
+          {(hasMyPicket || isAdmin) && (
+            <button
+              onClick={() => openJournalModal('izin_siswa')}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Input Jurnal Piket</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Summary KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+          <span className="text-[11px] font-semibold text-slate-500">
+            {isAdmin || isKepsek ? 'Total Jadwal Piket' : 'Jadwal Piket Saya'}
+          </span>
+          <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+            {isAdmin || isKepsek ? picketSchedules.length : myPicketSchedules.length}{' '}
+            <span className="text-xs font-sans font-medium text-slate-500">Shift</span>
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {isAdmin || isKepsek
+              ? `${todayDutyTeam.length} petugas piket hari ${todayDay}`
+              : myTodayShifts.length > 0
+              ? `Piket hari ini: Jam Ke-${myTodayShifts.map((s) => s.period).join(', ')}`
+              : `Tidak ada piket hari ${todayDay}`}
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+          <span className="text-[11px] font-semibold text-slate-500">Izin Keluar / Pulang</span>
+          <p className="text-xl font-bold font-mono text-amber-700 mt-1">
+            {(isAdmin || isKepsek ? picketJournals : myPicketJournals).filter(
+              (j) => j.category === 'izin_siswa'
+            ).length}{' '}
+            <span className="text-xs font-sans font-medium text-slate-500">Laporan</span>
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Otomatis terhubung ke Wali Kelas</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+          <span className="text-[11px] font-semibold text-slate-500">Pelanggaran Jam Piket</span>
+          <p className="text-xl font-bold font-mono text-rose-700 mt-1">
+            {(isAdmin || isKepsek ? picketJournals : myPicketJournals).filter(
+              (j) => j.category === 'pelanggaran_siswa'
+            ).length}{' '}
+            <span className="text-xs font-sans font-medium text-slate-500">Kasus</span>
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Terintegrasi poin Walas & BK</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+          <span className="text-[11px] font-semibold text-slate-500">
+            {isWaliKelas && myWalasClassId ? `Laporan Piket Kelas ${myWalasClassId}` : 'Kejadian Umum'}
+          </span>
+          <p className="text-xl font-bold font-mono text-indigo-700 mt-1">
+            {isWaliKelas && myWalasClassId
+              ? myClassPicketReports.length
+              : (isAdmin || isKepsek ? picketJournals : myPicketJournals).filter(
+                  (j) => j.category === 'kejadian_umum'
+                ).length}{' '}
+            <span className="text-xs font-sans font-medium text-slate-500">Catatan</span>
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {isWaliKelas && myWalasClassId ? 'Izin & kejadian siswa kelas binaan' : 'Catatan ketertiban sekolah'}
+          </p>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+        {(isAdmin || isKepsek || hasMyPicket) && (
+          <button
+            onClick={() => setActiveTab('jadwal')}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'jadwal'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <CalendarDays className="w-3.5 h-3.5" />
+            <span>{isAdmin || isKepsek ? 'Master Jadwal Piket' : 'Jadwal Piket Saya'}</span>
+            <span
+              className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                activeTab === 'jadwal' ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {isAdmin || isKepsek ? picketSchedules.length : myPicketSchedules.length}
+            </span>
+          </button>
+        )}
+
+        {(isAdmin || isKepsek || hasMyPicket) && (
+          <button
+            onClick={() => setActiveTab('jurnal')}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'jurnal'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>{isAdmin || isKepsek ? 'Semua Jurnal Piket' : 'Jurnal Piket Saya'}</span>
+            <span
+              className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                activeTab === 'jurnal' ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {isAdmin || isKepsek ? picketJournals.length : myPicketJournals.length}
+            </span>
+          </button>
+        )}
+
+        {isWaliKelas && myWalasClassId && (
+          <button
+            onClick={() => setActiveTab('walas_laporan')}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'walas_laporan'
+                ? 'bg-indigo-700 text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Laporan Piket Kelas {myWalasClassId}</span>
+            <span
+              className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                activeTab === 'walas_laporan'
+                  ? 'bg-indigo-800 text-indigo-100'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {myClassPicketReports.length}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* ==================== TAB 1: JADWAL PIKET ==================== */}
+      {activeTab === 'jadwal' && (
+        <div className="space-y-4">
+          {/* Teacher Today's Duty Callout */}
+          {isTeacherRole && myTodayShifts.length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-amber-950">
+                    Anda Bertugas Piket Hari Ini ({todayDay}, {todayISO})
+                  </h3>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    Shift Piket: <strong className="font-mono">Jam Ke-{myTodayShifts.map((s) => s.period).join(', ')}</strong>. Catat seluruh kejadian luar kelas, izin keluar/pulang siswa, maupun pelanggaran siswa pada jurnal piket.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  onClick={() => openJournalModal('izin_siswa', myTodayShifts[0]?.period)}
+                  className="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  + Izin Keluar / Pulang
+                </button>
+                <button
+                  onClick={() => openJournalModal('pelanggaran_siswa', myTodayShifts[0]?.period)}
+                  className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  + Poin Pelanggaran
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Filter & Search Bar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  onClick={() => setDayFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    dayFilter === 'ALL'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Semua Hari
+                </button>
+                {PICKET_DAYS.map((day) => (
+                  <button
+                    key={day}
+                    onClick={() => setDayFilter(day)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1 ${
+                      dayFilter === day
+                        ? 'bg-blue-700 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <span>{day}</span>
+                    {day === todayDay && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          dayFilter === day ? 'bg-emerald-300' : 'bg-emerald-500'
+                        }`}
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Cari nama guru / hari..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                {isAdmin && picketSchedules.length > 0 && (
+                  <button
+                    onClick={() => setIsClearConfirmOpen(true)}
+                    className="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg cursor-pointer shrink-0 flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Kosongkan</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Format Reminder for Admin */}
+            {isAdmin && (
+              <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex items-start gap-2">
+                <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <span>
+                  Urutan kolom Excel Master Jadwal Piket: <strong className="font-mono">Nama</strong> |{' '}
+                  <strong className="font-mono">Hari</strong> | <strong className="font-mono">Jam Ke</strong>. Setelah diunggah, menu <strong>Jadwal Piket Guru</strong> otomatis muncul di seluruh akun guru yang namanya tercantum di master.
+                </span>
+              </div>
+            )}
+
+            {/* Schedule List */}
+            {visibleSchedules.length === 0 ? (
+              <div className="text-center py-10 px-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                <Shield className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+                <p className="text-xs font-bold text-slate-700">
+                  {picketSchedules.length === 0
+                    ? 'Master Jadwal Piket Guru Belum Diisi'
+                    : 'Tidak ada jadwal piket sesuai filter'}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-1 max-w-md mx-auto">
+                  {isAdmin
+                    ? 'Unduh Template Excel (kolom: Nama - Hari - Jam Ke), lengkapi nama guru, lalu klik Upload Master Piket.'
+                    : 'Hubungi Admin Operator untuk mengunggah jadwal piket guru.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Mobile Vertical Cards (< md) */}
+                <div className="block md:hidden space-y-2.5">
+                  {visibleSchedules.map((item) => {
+                    const isLinked = Boolean(
+                      item.teacherUsername ||
+                        teachers.some(
+                          (t) => normalizePersonName(t.name) === normalizePersonName(item.teacherName)
+                        )
+                    );
+                    const isToday = item.day === todayDay;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                          isToday ? 'bg-amber-50/50 border-amber-300' : 'bg-slate-50/60 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900">{item.teacherName}</p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">
+                                {item.day}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-mono font-bold text-[10px]">
+                                Jam Ke-{item.period}
+                              </span>
+                              {isToday && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                                  Hari Ini
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {isAdmin && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => handleOpenEditSchedule(item)}
+                                className="p-1.5 rounded-lg text-slate-600 hover:bg-white border border-slate-200 cursor-pointer"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => deletePicketSchedule(item.id)}
+                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 border border-rose-200 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-200/70">
+                          <span
+                            className={`text-[10px] font-semibold flex items-center gap-1 ${
+                              isLinked ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            <UserCheck className="w-3 h-3" />
+                            {isLinked ? 'Terkoneksi ke Akun Guru' : 'Belum Cocok Master Guru'}
+                          </span>
+                          {isTeacherRole && (
+                            <button
+                              onClick={() => openJournalModal('izin_siswa', item.period)}
+                              className="px-2.5 py-1 bg-blue-700 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                            >
+                              Isi Jurnal Piket
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                      <tr>
+                        <th className="px-4 py-3 w-12">No</th>
+                        <th className="px-4 py-3">Nama</th>
+                        <th className="px-4 py-3">Hari</th>
+                        <th className="px-4 py-3">Jam Ke</th>
+                        <th className="px-4 py-3">Status Koneksi Akun</th>
+                        <th className="px-4 py-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {visibleSchedules.map((item, idx) => {
+                        const matchedTeacher = teachers.find(
+                          (t) =>
+                            (item.teacherId && t.id === item.teacherId) ||
+                            normalizePersonName(t.name) === normalizePersonName(item.teacherName)
+                        );
+                        const isToday = item.day === todayDay;
+                        return (
+                          <tr
+                            key={item.id}
+                            className={isToday ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50'}
+                          >
+                            <td className="px-4 py-2.5 font-mono text-slate-400">{idx + 1}</td>
+                            <td className="px-4 py-2.5">
+                              <span className="font-bold text-slate-900">{item.teacherName}</span>
+                              {matchedTeacher?.subject && (
+                                <span className="block text-[10px] text-slate-500">
+                                  {matchedTeacher.subject} · {matchedTeacher.teacherCode}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px]">
+                                {item.day}
+                                {isToday && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Hari Ini" />
+                                )}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono font-bold text-slate-800">
+                              Jam Ke-{item.period}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {matchedTeacher ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Terkoneksi ({matchedTeacher.username})
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Nama belum ada di Master Guru
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {isAdmin ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    onClick={() => handleOpenEditSchedule(item)}
+                                    className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <Edit2 className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    onClick={() => deletePicketSchedule(item.id)}
+                                    className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus</span>
+                                  </button>
+                                </div>
+                              ) : isTeacherRole ? (
+                                <button
+                                  onClick={() => openJournalModal('izin_siswa', item.period)}
+                                  className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold text-xs cursor-pointer"
+                                >
+                                  + Input Jurnal Piket
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Monitoring</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Colleagues on Duty Today (for Teachers) */}
+          {isTeacherRole && todayDutyTeam.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <h4 className="text-xs font-bold text-slate-800 mb-2.5 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-blue-600" />
+                <span>Tim Guru Piket Hari Ini ({todayDay})</span>
+              </h4>
+              <div className="flex flex-wrap gap-2">
+                {todayDutyTeam.map((t) => (
+                  <div
+                    key={t.id}
+                    className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex items-center gap-2"
+                  >
+                    <span className="font-semibold text-slate-800">{t.teacherName}</span>
+                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
+                      Jam Ke-{t.period}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 2: JURNAL PIKET ==================== */}
+      {activeTab === 'jurnal' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-2xs space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                {isAdmin || isKepsek
+                  ? 'Log Jurnal Piket Seluruh Guru'
+                  : `Jurnal Piket Pribadi — ${teacherProfile.teacherName || currentUser?.name}`}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Catatan kejadian luar kelas, izin keluar/pulang siswa, serta pelanggaran selama jam piket.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(hasMyPicket || isAdmin) && (
+                <>
+                  <button
+                    onClick={() => openJournalModal('izin_siswa')}
+                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>+ Izin Keluar/Pulang</span>
+                  </button>
+                  <button
+                    onClick={() => openJournalModal('pelanggaran_siswa')}
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>+ Pelanggaran Siswa</span>
+                  </button>
+                  <button
+                    onClick={() => openJournalModal('kejadian_umum')}
+                    className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Kejadian Umum</span>
+                  </button>
+                </>
+              )}
+              {visibleJournals.length > 0 && (
+                <button
+                  onClick={() => handleExportJournalsExcel(visibleJournals, 'Rekap_Jurnal_Piket')}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Ekspor Excel</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Filter Row */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <select
+              value={journalCategoryFilter}
+              onChange={(e) => setJournalCategoryFilter(e.target.value)}
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="ALL">Semua Kategori</option>
+              <option value="izin_siswa">Izin Keluar / Pulang Siswa</option>
+              <option value="pelanggaran_siswa">Kasus Pelanggaran Siswa</option>
+              <option value="kejadian_umum">Kejadian Umum Luar Kelas</option>
+            </select>
+
+            <input
+              type="date"
+              value={journalDateFilter}
+              onChange={(e) => setJournalDateFilter(e.target.value)}
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+
+            {journalDateFilter && (
+              <button
+                onClick={() => setJournalDateFilter('')}
+                className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Reset Tanggal
+              </button>
+            )}
+
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Cari siswa, kelas, alasan, atau keterangan..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          {/* Journal Entries List */}
+          {visibleJournals.length === 0 ? (
+            <div className="text-center py-10 px-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              <ClipboardList className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+              <p className="text-xs font-bold text-slate-700">Belum Ada Catatan Jurnal Piket</p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Klik tombol Input Jurnal Piket untuk mencatat izin keluar/pulang siswa, pelanggaran di jam piket, atau kejadian luar kelas.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visibleJournals.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 hover:border-blue-300 transition-colors space-y-2.5 text-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {renderCategoryBadge(entry)}
+                        <span className="font-mono font-bold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded text-[10px]">
+                          {entry.day}, {entry.date} · {entry.incidentTime} WIB
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                          Piket Jam Ke-{entry.picketPeriod}
+                        </span>
+                      </div>
+
+                      {entry.studentName && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <span className="font-bold text-slate-900 text-sm">{entry.studentName}</span>
+                          {entry.classId && (
+                            <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[10px] font-mono">
+                              Kelas {entry.classId}
+                            </span>
+                          )}
+                          {entry.category === 'izin_siswa' && entry.returnStatus && (
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                entry.returnStatus === 'Sudah Kembali'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : entry.returnStatus === 'Belum Kembali'
+                                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                  : 'bg-slate-100 text-slate-700 border-slate-300'
+                              }`}
+                            >
+                              {entry.returnStatus}
+                              {entry.returnedAt ? ` (${entry.returnedAt} WIB)` : ''}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {entry.category === 'izin_siswa' &&
+                        entry.returnStatus === 'Belum Kembali' &&
+                        (isAdmin || isTeacherRole) && (
+                          <button
+                            onClick={() => {
+                              updatePicketJournal(entry.id, {
+                                returnStatus: 'Sudah Kembali',
+                                returnedAt: getCurrentTimeHHMM(),
+                              });
+                              showToast('success', `${entry.studentName} ditandai sudah kembali ke sekolah.`);
+                            }}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            Tandai Kembali
+                          </button>
+                        )}
+                      {(isAdmin || !isKepsek) && (
+                        <button
+                          onClick={() => deletePicketJournal(entry.id)}
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg border border-transparent hover:border-rose-200 cursor-pointer"
+                          title="Hapus catatan jurnal"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {entry.category === 'izin_siswa' && (
+                    <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200/80 space-y-1">
+                      <p className="text-amber-950">
+                        <strong>Alasan Keluar / Pulang:</strong> {entry.leaveReason || entry.description}
+                      </p>
+                      {entry.escortInfo && (
+                        <p className="text-[11px] text-amber-800">
+                          <strong>Penjemput / Keterangan:</strong> {entry.escortInfo}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {entry.category === 'pelanggaran_siswa' && (
+                    <div className="p-2.5 rounded-lg bg-rose-50/70 border border-rose-200/80 space-y-1">
+                      <p className="text-rose-950 font-semibold">
+                        Jenis Pelanggaran: {entry.violationType} ({entry.violationCategory} · +{entry.violationPoints} Poin)
+                      </p>
+                      <p className="text-rose-900">{entry.description}</p>
+                    </div>
+                  )}
+
+                  {entry.category === 'kejadian_umum' && (
+                    <p className="text-slate-700 leading-relaxed bg-white p-2.5 rounded-lg border border-slate-200/80">
+                      {entry.description}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1 border-t border-slate-200/60">
+                    <span>
+                      Guru Piket Pelapor: <strong className="text-slate-700">{entry.teacherName}</strong>
+                    </span>
+                    {entry.followUp && (
+                      <span>
+                        Tindak Lanjut: <strong className="text-slate-700">{entry.followUp}</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 3: LAPORAN PIKET KELAS (WALI KELAS) ==================== */}
+      {activeTab === 'walas_laporan' && isWaliKelas && myWalasClassId && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <FileText className="w-4 h-4 text-indigo-600" />
+                <span>Laporan Guru Piket untuk Kelas {myWalasClassId}</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Seluruh laporan izin keluar/pulang cepat, sakit pulang, serta kejadian & pelanggaran siswa kelas {myWalasClassId} dari semua guru piket (lengkap dengan Hari, Tanggal, dan Jam).
+              </p>
+            </div>
+            {myClassPicketReports.length > 0 && (
+              <button
+                onClick={() =>
+                  handleExportJournalsExcel(myClassPicketReports, `Laporan_Piket_Kelas_${myWalasClassId}`)
+                }
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh Rekap Excel</span>
+              </button>
+            )}
+          </div>
+
+          {myClassPicketReports.length === 0 ? (
+            <div className="text-center py-10 px-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto mb-2" />
+              <p className="text-xs font-bold text-slate-700">
+                Belum Ada Laporan Piket untuk Siswa Kelas {myWalasClassId}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Apabila guru piket mencatat izin keluar/pulang atau kejadian siswa kelas {myWalasClassId}, laporannya akan langsung muncul di sini secara realtime.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {myClassPicketReports.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="p-4 rounded-xl border border-indigo-100 bg-indigo-50/30 space-y-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {renderCategoryBadge(entry)}
+                      <span className="font-bold text-slate-900 text-sm">{entry.studentName}</span>
+                      <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-mono font-bold text-[10px]">
+                        Kelas {entry.classId}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold text-slate-700 bg-white border border-slate-200 px-2.5 py-0.5 rounded text-[11px]">
+                      {entry.day}, {entry.date} · Pukul {entry.incidentTime} WIB
+                    </span>
+                  </div>
+
+                  <p className="text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200/80">
+                    <strong>
+                      {entry.category === 'izin_siswa'
+                        ? 'Alasan Keluar / Pulang:'
+                        : entry.category === 'pelanggaran_siswa'
+                        ? `Pelanggaran (${entry.violationType}):`
+                        : 'Keterangan:'}
+                    </strong>{' '}
+                    {entry.leaveReason || entry.description}
+                    {entry.escortInfo ? ` · Penjemput: ${entry.escortInfo}` : ''}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span>
+                      Dilaporkan oleh Guru Piket: <strong className="text-slate-800">{entry.teacherName}</strong> (Jam Ke-{entry.picketPeriod})
+                    </span>
+                    {entry.returnStatus && (
+                      <span className="font-semibold text-indigo-800">
+                        Status: {entry.returnStatus}
+                        {entry.returnedAt ? ` (${entry.returnedAt} WIB)` : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== MODAL: TAMBAH / EDIT JADWAL PIKET (ADMIN) ==================== */}
+      {isScheduleModalOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 text-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">
+                {editingSchedule ? 'Edit Jadwal Piket Guru' : 'Tambah Jadwal Piket Guru'}
+              </h3>
+              <button
+                onClick={() => setIsScheduleModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSchedule} className="space-y-3.5">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Nama Guru</label>
+                <select
+                  value={scheduleForm.teacherSelection}
+                  onChange={(e) =>
+                    setScheduleForm({ ...scheduleForm, teacherSelection: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.teacherCode} - {t.subject})
+                    </option>
+                  ))}
+                  <option value="CUSTOM">-- Input Nama Guru Manual --</option>
+                </select>
+              </div>
+
+              {scheduleForm.teacherSelection === 'CUSTOM' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Nama Guru (Manual)</label>
+                  <input
+                    type="text"
+                    required
+                    value={scheduleForm.customTeacherName}
+                    onChange={(e) =>
+                      setScheduleForm({ ...scheduleForm, customTeacherName: e.target.value })
+                    }
+                    placeholder="Contoh: Budi Hermawan, S.Pd"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Hari</label>
+                  <select
+                    value={scheduleForm.day}
+                    onChange={(e) =>
+                      setScheduleForm({ ...scheduleForm, day: e.target.value as PicketDay })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {PICKET_DAYS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Jam Ke</label>
+                  <input
+                    type="text"
+                    required
+                    value={scheduleForm.period}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, period: e.target.value })}
+                    placeholder="Contoh: 1-4 atau 5-8"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsScheduleModalOpen(false)}
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-bold cursor-pointer"
+                >
+                  Simpan Jadwal Piket
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: PREVIEW IMPORT EXCEL JADWAL PIKET (ADMIN) ==================== */}
+      {importPreview && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col text-xs">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Pratinjau Import Master Jadwal Piket Guru
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Total {importPreview.totalRows} baris ·{' '}
+                  <strong className="text-emerald-700">{importPreview.validRows} Valid</strong> ·{' '}
+                  <strong className="text-rose-700">{importPreview.invalidRows} Bermasalah</strong>
+                </p>
+              </div>
+              <button
+                onClick={() => setImportPreview(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700">Mode Penyimpanan:</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportMode('replace')}
+                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                    importMode === 'replace'
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-white border border-slate-300 text-slate-700'
+                  }`}
+                >
+                  Timpa Semua Jadwal Piket Lama
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportMode('append')}
+                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                    importMode === 'append'
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-white border border-slate-300 text-slate-700'
+                  }`}
+                >
+                  Tambahkan ke Data yang Ada
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1 space-y-2">
+              {importPreview.items.map((row) => (
+                <div
+                  key={row.rowNumber}
+                  className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    row.isValid
+                      ? 'bg-white border-slate-200'
+                      : 'bg-rose-50/70 border-rose-200'
+                  }`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[10px] text-slate-400">Baris #{row.rowNumber}</span>
+                      <span className="font-bold text-slate-900">{row.data.teacherName || '-'}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-bold text-[10px]">
+                        {row.data.day}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[10px]">
+                        Jam Ke-{row.data.period}
+                      </span>
+                    </div>
+                    {!row.isValid && (
+                      <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
+                    )}
+                  </div>
+                  <div className="shrink-0">
+                    {row.isValid ? (
+                      row.data.matchedMaster ? (
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                          ✓ Cocok Master Guru
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                          Nama Belum di Master
+                        </span>
+                      )
+                    ) : (
+                      <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                        Dilewati
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-4 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setImportPreview(null)}
+                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleConfirmImport}
+                disabled={importPreview.validRows === 0}
+                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white rounded-lg font-bold cursor-pointer"
+              >
+                Impor {importPreview.validRows} Jadwal Piket
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: KONFIRMASI KOSONGKAN PIKET ==================== */}
+      {isClearConfirmOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-5 text-xs space-y-4">
+            <h3 className="text-sm font-bold text-slate-900">Kosongkan Master Jadwal Piket?</h3>
+            <p className="text-slate-600 leading-relaxed">
+              Seluruh {picketSchedules.length} entri master jadwal piket guru akan dihapus. Catatan jurnal piket yang sudah tersimpan tetap aman.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setIsClearConfirmOpen(false)}
+                className="px-3.5 py-2 border border-slate-300 rounded-lg font-semibold text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                onClick={() => {
+                  deleteAllPicketSchedules();
+                  setIsClearConfirmOpen(false);
+                  showToast('success', 'Master jadwal piket telah dikosongkan.');
+                }}
+                className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"
+              >
+                Ya, Kosongkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: INPUT JURNAL PIKET ==================== */}
+      {isJournalModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full max-h-[90vh] flex flex-col text-xs">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Input Jurnal Piket Guru</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Petugas Piket: <strong>{teacherProfile.teacherName || currentUser?.name}</strong>
+                </p>
+              </div>
+              <button
+                onClick={() => setIsJournalModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitJournal} className="p-4 sm:p-5 overflow-y-auto space-y-4">
+              {/* Report Type Switcher */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">Jenis Laporan Piket</label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setJournalForm({ ...journalForm, category: 'izin_siswa' })}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      journalForm.category === 'izin_siswa'
+                        ? 'bg-amber-50 border-amber-500 text-amber-950 ring-1 ring-amber-400'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <LogOut className="w-4 h-4 text-amber-600 mb-1" />
+                    <span className="font-bold block">Izin Keluar / Pulang</span>
+                    <span className="text-[10px] opacity-80">Terkirim ke Wali Kelas</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setJournalForm({ ...journalForm, category: 'pelanggaran_siswa' })}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      journalForm.category === 'pelanggaran_siswa'
+                        ? 'bg-rose-50 border-rose-500 text-rose-950 ring-1 ring-rose-400'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-600 mb-1" />
+                    <span className="font-bold block">Pelanggaran Siswa</span>
+                    <span className="text-[10px] opacity-80">Input Poin Walas & BK</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setJournalForm({ ...journalForm, category: 'kejadian_umum' })}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      journalForm.category === 'kejadian_umum'
+                        ? 'bg-blue-50 border-blue-500 text-blue-950 ring-1 ring-blue-400'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <ClipboardList className="w-4 h-4 text-blue-600 mb-1" />
+                    <span className="font-bold block">Kejadian Umum</span>
+                    <span className="text-[10px] opacity-80">Situasi luar kelas</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Date, Time, Jam Ke Piket */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Tanggal ({getIndonesianDayName(journalForm.date)})
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={journalForm.date}
+                    onChange={(e) =>
+                      setJournalForm({
+                        ...journalForm,
+                        date: e.target.value,
+                        picketPeriod: getDefaultPicketPeriodForDate(e.target.value),
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Jam Kejadian (WIB)</label>
+                  <input
+                    type="time"
+                    required
+                    value={journalForm.incidentTime}
+                    onChange={(e) => setJournalForm({ ...journalForm, incidentTime: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Jam Ke Piket</label>
+                  <input
+                    type="text"
+                    required
+                    value={journalForm.picketPeriod}
+                    onChange={(e) => setJournalForm({ ...journalForm, picketPeriod: e.target.value })}
+                    placeholder="Contoh: 1-4"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Class & Student Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Kelas {journalForm.category === 'kejadian_umum' ? '(Opsional)' : '*'}
+                  </label>
+                  <select
+                    required={journalForm.category !== 'kejadian_umum'}
+                    value={journalForm.classId}
+                    onChange={(e) =>
+                      setJournalForm({ ...journalForm, classId: e.target.value, studentId: '' })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">-- Pilih Kelas --</option>
+                    {classes.map((c) => (
+                      <option key={c.classId} value={c.classId}>
+                        Kelas {c.classId} {c.homeroomTeacherName ? `(Walas: ${c.homeroomTeacherName})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Nama Siswa {journalForm.category === 'kejadian_umum' ? '(Opsional)' : '*'}
+                  </label>
+                  <select
+                    required={journalForm.category !== 'kejadian_umum'}
+                    disabled={!journalForm.classId}
+                    value={journalForm.studentId}
+                    onChange={(e) => setJournalForm({ ...journalForm, studentId: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">
+                      {journalForm.classId ? '-- Pilih Siswa --' : '-- Pilih Kelas Dulu --'}
+                    </option>
+                    {modalClassStudents.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} (NIS: {s.nis} · {getStudentPoints(s.id)} Poin)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Conditional Section: Izin Keluar / Pulang */}
+              {journalForm.category === 'izin_siswa' && (
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-amber-950 mb-1">Jenis Izin *</label>
+                      <select
+                        value={journalForm.leaveType}
+                        onChange={(e) =>
+                          setJournalForm({
+                            ...journalForm,
+                            leaveType: e.target.value as PicketLeaveType,
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      >
+                        {LEAVE_TYPES.map((lt) => (
+                          <option key={lt} value={lt}>
+                            {lt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-amber-950 mb-1">
+                        Penjemput / Keterangan (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={journalForm.escortInfo}
+                        onChange={(e) => setJournalForm({ ...journalForm, escortInfo: e.target.value })}
+                        placeholder="Misal: Dijemput orang tua / surat izin"
+                        className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-amber-950 mb-1">
+                      Alasan Keluar / Pulang *
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={journalForm.leaveReason}
+                      onChange={(e) => setJournalForm({ ...journalForm, leaveReason: e.target.value })}
+                      placeholder="Tuliskan alasan lengkap siswa izin keluar atau pulang lebih awal..."
+                      className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                  <p className="text-[10px] text-amber-800">
+                    Laporan ini otomatis terkirim ke Dashboard & Notifikasi <strong>Wali Kelas {journalForm.classId || 'terkait'}</strong> lengkap dengan Hari, Tanggal, dan Jam kejadian.
+                  </p>
+                </div>
+              )}
+
+              {/* Conditional Section: Pelanggaran Siswa */}
+              {journalForm.category === 'pelanggaran_siswa' && (
+                <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3">
+                  {violationRules.length > 0 && (
+                    <div>
+                      <label className="block font-semibold text-rose-950 mb-1">
+                        Pilih dari Master Aturan Pelanggaran (Opsional)
+                      </label>
+                      <select
+                        value={journalForm.violationRuleId}
+                        onChange={(e) => handleRuleSelect(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      >
+                        <option value="">-- Input Manual / Pilih Aturan --</option>
+                        {violationRules.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            [{r.category}] {r.name} (+{r.points} Poin)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-6">
+                      <label className="block font-semibold text-rose-950 mb-1">Jenis Pelanggaran *</label>
+                      <input
+                        type="text"
+                        required
+                        value={journalForm.violationType}
+                        onChange={(e) => setJournalForm({ ...journalForm, violationType: e.target.value })}
+                        placeholder="Misal: Keluar lingkungan sekolah tanpa izin"
+                        className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block font-semibold text-rose-950 mb-1">Kategori</label>
+                      <select
+                        value={journalForm.violationCategory}
+                        onChange={(e) =>
+                          setJournalForm({
+                            ...journalForm,
+                            violationCategory: e.target.value as ViolationRecord['category'],
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      >
+                        <option value="Ringan">Ringan</option>
+                        <option value="Sedang">Sedang</option>
+                        <option value="Berat">Berat</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block font-semibold text-rose-950 mb-1">Poin *</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        required
+                        value={journalForm.violationPoints}
+                        onChange={(e) =>
+                          setJournalForm({ ...journalForm, violationPoints: Number(e.target.value) || 0 })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg font-mono font-bold text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-rose-800">
+                    Poin pelanggaran akan otomatis masuk ke rekap resmi siswa dan mengirimkan notifikasi berjenjang ke <strong>Wali Kelas & Guru BK</strong>.
+                  </p>
+                </div>
+              )}
+
+              {/* Description & Follow-up */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {journalForm.category === 'izin_siswa'
+                    ? 'Catatan Tambahan (Opsional)'
+                    : 'Kronologi / Deskripsi Kejadian *'}
+                </label>
+                <textarea
+                  rows={3}
+                  required={journalForm.category !== 'izin_siswa'}
+                  value={journalForm.description}
+                  onChange={(e) => setJournalForm({ ...journalForm, description: e.target.value })}
+                  placeholder={
+                    journalForm.category === 'izin_siswa'
+                      ? 'Catatan tambahan jika ada...'
+                      : 'Jelaskan kejadian yang terjadi pada jam piket Anda...'
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Tindak Lanjut Awal (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={journalForm.followUp}
+                  onChange={(e) => setJournalForm({ ...journalForm, followUp: e.target.value })}
+                  placeholder="Misal: Sudah dikonfirmasi ke orang tua / diserahkan ke Wali Kelas"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsJournalModalOpen(false)}
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-bold cursor-pointer"
+                >
+                  Simpan Jurnal Piket
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

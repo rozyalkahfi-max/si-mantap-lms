@@ -1,6 +1,18 @@
 import * as XLSX from 'xlsx';
-import { Student, Teacher, ClassRoom, Subject, ViolationRule, UserRole, WaliKelasImportRow, BKImportRow } from '../types';
+import {
+  Student,
+  Teacher,
+  ClassRoom,
+  Subject,
+  ViolationRule,
+  UserRole,
+  WaliKelasImportRow,
+  BKImportRow,
+  PicketScheduleItem,
+  PicketDay,
+} from '../types';
 import { CLASS_IDS } from './storage';
+import { normalizePersonName } from './teacherScheduleHelper';
 
 /**
  * Downloads a worksheet as a real .xlsx file
@@ -1207,6 +1219,206 @@ export function validateBKAssignmentImport(
         studentName: studentName || undefined,
         classId,
         counselorName,
+      },
+      isValid,
+      errors,
+      isDuplicate,
+    });
+  });
+
+  return {
+    totalRows: rawRows.length,
+    validRows: validCount,
+    invalidRows: invalidCount,
+    duplicateRows: dupCount,
+    items,
+  };
+}
+
+export interface PicketImportValidatedRow {
+  teacherId?: string;
+  teacherCode?: string;
+  teacherUsername?: string;
+  teacherName: string;
+  day: PicketDay;
+  period: string;
+  matchedMaster: boolean;
+}
+
+const VALID_PICKET_DAYS: PicketDay[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+/**
+ * Downloads Template_Jadwal_Piket_Guru.xlsx with exact column order:
+ * Nama | Hari | Jam Ke
+ */
+export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
+  const headers = ['Nama', 'Hari', 'Jam Ke'];
+  const sampleNames =
+    sampleTeachers.length >= 3
+      ? sampleTeachers.slice(0, 6).map((t) => t.name)
+      : [
+          'Dra. Siti Rahmawati, M.Pd',
+          'Budi Hermawan, S.Pd',
+          'Nurul Faizah, S.Pd',
+          'Ahmad Fauzi, S.Pd',
+          'Dewi Lestari, S.Pd',
+          'Hendro Wibowo, S.Pd',
+        ];
+
+  const sampleData = [
+    [sampleNames[0], 'Senin', '1-4'],
+    [sampleNames[1] || sampleNames[0], 'Senin', '5-8'],
+    [sampleNames[2] || sampleNames[0], 'Selasa', '1-4'],
+    [sampleNames[3] || sampleNames[0], 'Rabu', '1-4'],
+    [sampleNames[4] || sampleNames[0], 'Kamis', '1-4'],
+    [sampleNames[5] || sampleNames[0], 'Jumat', '1-6'],
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleData]);
+  ws['!cols'] = [{ wch: 34 }, { wch: 14 }, { wch: 14 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Jadwal Piket Guru');
+  downloadWorkbook(wb, 'Template_Jadwal_Piket_Guru.xlsx');
+}
+
+/**
+ * Exports current Master Jadwal Piket Guru to Excel with exact column order:
+ * Nama | Hari | Jam Ke
+ */
+export function exportPicketScheduleMaster(picketSchedules: PicketScheduleItem[]) {
+  const headers = ['Nama', 'Hari', 'Jam Ke'];
+  const dayOrder: Record<string, number> = {
+    Senin: 1,
+    Selasa: 2,
+    Rabu: 3,
+    Kamis: 4,
+    Jumat: 5,
+    Sabtu: 6,
+  };
+  const sorted = [...picketSchedules].sort((a, b) => {
+    const dDiff = (dayOrder[a.day] || 99) - (dayOrder[b.day] || 99);
+    if (dDiff !== 0) return dDiff;
+    return a.period.localeCompare(b.period, undefined, { numeric: true });
+  });
+
+  const rows = sorted.map((p) => [p.teacherName, p.day, p.period]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  ws['!cols'] = [{ wch: 34 }, { wch: 14 }, { wch: 14 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Master Jadwal Piket');
+  downloadWorkbook(wb, `Master_Jadwal_Piket_Guru_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+/**
+ * Validates Excel rows for Jadwal Piket Guru import.
+ * Expected columns (in order): Nama | Hari | Jam Ke
+ */
+export function validatePicketScheduleImport(
+  rawRows: Record<string, any>[],
+  existingTeachers: Teacher[]
+): ValidationSummary<PicketImportValidatedRow> {
+  const items: ValidationItemResult<PicketImportValidatedRow>[] = [];
+  const seenKeys = new Set<string>();
+  let validCount = 0;
+  let invalidCount = 0;
+  let dupCount = 0;
+
+  rawRows.forEach((row, idx) => {
+    const rowNum = idx + 2;
+
+    const rawName = String(
+      findFieldValue(row, ['nama', 'nama guru', 'nama_guru', 'guru', 'guru piket', 'petugas piket']) || ''
+    ).trim();
+
+    const rawHari = String(
+      findFieldValue(row, ['hari', 'day', 'hari piket']) || ''
+    ).trim();
+
+    const rawJamKe = String(
+      findFieldValue(row, ['jam ke', 'jam_ke', 'jam ke-', 'jam', 'jp', 'sesi', 'shift']) ?? ''
+    ).trim();
+
+    const errors: string[] = [];
+    let isDuplicate = false;
+
+    if (!rawName) {
+      errors.push('Kolom Nama wajib diisi');
+    }
+
+    // Normalize Hari
+    const hariLower = rawHari.toLowerCase().replace(/[^a-z]/g, '');
+    let normalizedDay: PicketDay = 'Senin';
+    const dayLookup: Record<string, PicketDay> = {
+      senin: 'Senin',
+      selasa: 'Selasa',
+      rabu: 'Rabu',
+      kamis: 'Kamis',
+      jumat: 'Jumat',
+      jumaat: 'Jumat',
+      sabtu: 'Sabtu',
+    };
+    if (!rawHari) {
+      errors.push('Kolom Hari wajib diisi (Senin–Sabtu)');
+    } else if (dayLookup[hariLower]) {
+      normalizedDay = dayLookup[hariLower];
+    } else {
+      const partial = VALID_PICKET_DAYS.find((d) => d.toLowerCase().startsWith(hariLower.slice(0, 3)));
+      if (partial) {
+        normalizedDay = partial;
+      } else {
+        errors.push(`Hari '${rawHari}' tidak valid (gunakan Senin, Selasa, Rabu, Kamis, Jumat, atau Sabtu)`);
+      }
+    }
+
+    // Clean Jam Ke
+    const cleanedPeriod = rawJamKe.replace(/^jam\s*ke[-\s]*/i, '').trim();
+    if (!cleanedPeriod) {
+      errors.push('Kolom Jam Ke wajib diisi (contoh: 1-4, 5-8, atau 1)');
+    }
+
+    // Match against Master Teachers (normalized person name FIRST)
+    const normInputName = normalizePersonName(rawName);
+    let matchedTeacher: Teacher | undefined;
+    if (rawName) {
+      matchedTeacher =
+        existingTeachers.find((t) => t.name.trim().toLowerCase() === rawName.toLowerCase()) ||
+        (normInputName.length >= 3
+          ? existingTeachers.find((t) => {
+              const normT = normalizePersonName(t.name);
+              return normT === normInputName && normT.length >= 3;
+            })
+          : undefined) ||
+        existingTeachers.find((t) => t.username.trim().toLowerCase() === rawName.toLowerCase());
+    }
+
+    const finalTeacherName = matchedTeacher?.name || rawName;
+    const dedupKey = `${normalizePersonName(finalTeacherName) || finalTeacherName.toLowerCase()}_${normalizedDay}_${cleanedPeriod.toLowerCase()}`;
+    if (finalTeacherName && cleanedPeriod && errors.length === 0) {
+      if (seenKeys.has(dedupKey)) {
+        errors.push(`Jadwal piket duplikat dalam file (${finalTeacherName}, ${normalizedDay} Jam Ke-${cleanedPeriod})`);
+        isDuplicate = true;
+      } else {
+        seenKeys.add(dedupKey);
+      }
+    }
+
+    const isValid = errors.length === 0;
+    if (isValid) validCount++;
+    else invalidCount++;
+    if (isDuplicate) dupCount++;
+
+    items.push({
+      rowNumber: rowNum,
+      data: {
+        teacherId: matchedTeacher?.id,
+        teacherCode: matchedTeacher?.teacherCode,
+        teacherUsername: matchedTeacher?.username,
+        teacherName: finalTeacherName,
+        day: normalizedDay,
+        period: cleanedPeriod,
+        matchedMaster: Boolean(matchedTeacher),
       },
       isValid,
       errors,

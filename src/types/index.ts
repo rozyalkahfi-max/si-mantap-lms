@@ -117,6 +117,57 @@ export interface ScheduleItem {
   semester: 'Ganjil' | 'Genap';
 }
 
+export type PicketDay = 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat' | 'Sabtu';
+
+export interface PicketScheduleItem {
+  id: string;
+  teacherId?: string;
+  teacherCode?: string;
+  teacherUsername?: string;
+  teacherName: string; // Kolom Excel: Nama
+  day: PicketDay; // Kolom Excel: Hari
+  period: string; // Kolom Excel: Jam Ke (e.g. "1-4", "1", "5-8")
+  academicYear?: string;
+  semester?: 'Ganjil' | 'Genap';
+}
+
+export type PicketJournalCategory = 'kejadian_umum' | 'izin_siswa' | 'pelanggaran_siswa';
+
+export type PicketLeaveType =
+  | 'Izin Keluar Sementara'
+  | 'Izin Pulang Cepat'
+  | 'Sakit (Pulang)'
+  | 'Keperluan Keluarga'
+  | 'Lainnya';
+
+export interface PicketJournalEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  day: PicketDay;
+  incidentTime: string; // HH:MM
+  picketPeriod: string; // Jam Ke piket (e.g. "1-4")
+  teacherId?: string;
+  teacherCode: string;
+  teacherUsername: string;
+  teacherName: string;
+  category: PicketJournalCategory;
+  studentId?: string;
+  studentName?: string;
+  classId?: string;
+  leaveType?: PicketLeaveType;
+  leaveReason?: string;
+  escortInfo?: string;
+  returnStatus?: 'Belum Kembali' | 'Sudah Kembali' | 'Pulang';
+  returnedAt?: string;
+  violationId?: string;
+  violationType?: string;
+  violationPoints?: number;
+  violationCategory?: ViolationRecord['category'];
+  description: string;
+  followUp?: string;
+  createdAt: string;
+}
+
 export type AttendanceStatus = 'Hadir' | 'Sakit' | 'Izin' | 'Alpa';
 
 export interface AttendanceRecord {
@@ -292,6 +343,6 @@ export interface ActivityLog {
   userName: string;
   userRole: UserRole;
   action: string;
-  category: 'Absensi' | 'Nilai' | 'Pelanggaran' | 'BK' | 'Master' | 'Import' | 'Pengaturan';
+  category: 'Absensi' | 'Nilai' | 'Pelanggaran' | 'BK' | 'Master' | 'Import' | 'Pengaturan' | 'Piket';
   details: string;
 }

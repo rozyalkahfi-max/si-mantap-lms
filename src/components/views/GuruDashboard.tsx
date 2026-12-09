@@ -11,6 +11,8 @@ import {
   AlertCircle,
   Calendar,
   CheckCircle2,
+  Shield,
+  ClipboardList,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -20,12 +22,14 @@ import {
   getTeacherSchedules,
   getTeacherConsolidatedSchedules,
   getTeacherTaughtClasses,
+  getTeacherPicketSchedules,
+  getTeacherPicketJournals,
 } from '../../utils/teacherScheduleHelper';
 
 const DAYS_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
 export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
-  const { schedules, attendanceSessions, settings, teachers } = useSchool();
+  const { schedules, attendanceSessions, settings, teachers, picketSchedules, picketJournals } = useSchool();
   const { currentUser } = useAuth();
 
   // Determine current day of week in Indonesian
@@ -70,6 +74,19 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
   const myClasses = useMemo(() => {
     return getTeacherTaughtClasses(schedules, currentUser, teachers);
   }, [schedules, currentUser, teachers]);
+
+  // Integrated Jadwal Piket Guru for this teacher (appears automatically if uploaded in Picket Master)
+  const myPicketSchedules = useMemo(() => {
+    return getTeacherPicketSchedules(picketSchedules, currentUser, teachers);
+  }, [picketSchedules, currentUser, teachers]);
+
+  const myPicketJournals = useMemo(() => {
+    return getTeacherPicketJournals(picketJournals, currentUser, teachers);
+  }, [picketJournals, currentUser, teachers]);
+
+  const myTodayPicket = useMemo(() => {
+    return myPicketSchedules.filter((p) => p.day === todayDayName);
+  }, [myPicketSchedules, todayDayName]);
 
   // Today's date string
   const todayDateStr = new Date().toISOString().split('T')[0];
@@ -346,6 +363,87 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
           )}
         </div>
       </div>
+
+      {/* Integrated Jadwal Piket Guru Section (Directly Below Jadwal Pembelajaran) */}
+      {myPicketSchedules.length > 0 && (
+        <div className="bg-white border border-amber-200 rounded-xl p-5 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-100 pb-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-amber-600" />
+                  <span>Jadwal Piket Guru Saya</span>
+                </h3>
+                {myTodayPicket.length > 0 && (
+                  <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300">
+                    Bertugas Piket Hari Ini ({todayDayName})
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Catat kejadian di luar kelas, izin keluar/pulang siswa (terhubung otomatis ke Wali Kelas), dan poin pelanggaran siswa selama jam piket.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                onClick={() => {
+                  try {
+                    window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+                  } catch {}
+                  onNavigate('piket');
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>Isi Jurnal Piket ({myPicketJournals.length})</span>
+              </button>
+              <button
+                onClick={() => onNavigate('piket')}
+                className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <span>Buka Menu Piket</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {myPicketSchedules.map((pkt) => {
+              const isToday = pkt.day === todayDayName;
+              return (
+                <div
+                  key={pkt.id}
+                  className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-xs ${
+                    isToday
+                      ? 'bg-amber-50 border-amber-300'
+                      : 'bg-slate-50/70 border-slate-200'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 text-sm">{pkt.day}</span>
+                      <span className="font-mono font-bold text-[11px] px-2 py-0.5 rounded bg-blue-100 text-blue-800">
+                        Jam Ke-{pkt.period}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1">{pkt.teacherName}</p>
+                  </div>
+                  {isToday ? (
+                    <span className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                      Aktif Hari Ini
+                    </span>
+                  ) : (
+                    <span className="px-2 py-1 rounded-lg bg-slate-200 text-slate-600 text-[10px] font-semibold shrink-0">
+                      Terjadwal
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Quick Action Navigation Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

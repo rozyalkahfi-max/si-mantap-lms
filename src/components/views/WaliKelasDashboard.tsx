@@ -11,14 +11,30 @@ import {
   FileText,
   FileDown,
   Info,
+  Shield,
+  Clock,
+  LogOut,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../common/StatCard';
-import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import {
+  resolveTeacherProfile,
+  getTeacherPicketSchedules,
+  getIndonesianDayName,
+} from '../../utils/teacherScheduleHelper';
 
 export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
-  const { students, teachers, classes, attendanceSessions, grades, getStudentPoints } = useSchool();
+  const {
+    students,
+    teachers,
+    classes,
+    attendanceSessions,
+    grades,
+    getStudentPoints,
+    picketSchedules,
+    picketJournals,
+  } = useSchool();
   const { currentUser } = useAuth();
 
   const teacherProfile = resolveTeacherProfile(currentUser, teachers);
@@ -36,6 +52,17 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
 
   const myClassId = myClassRoom?.classId || '';
   const classStudents = myClassId ? students.filter((s) => s.classId === myClassId) : [];
+
+  // Integrated Picket Reports for students in this homeroom class (Izin Keluar/Pulang, Pelanggaran, Kejadian)
+  const classPicketReports = myClassId
+    ? picketJournals
+        .filter((j) => (j.classId || '').toUpperCase() === myClassId.toUpperCase())
+        .sort((a, b) => `${b.date} ${b.incidentTime}`.localeCompare(`${a.date} ${a.incidentTime}`))
+    : [];
+
+  // Personal picket schedule if this Wali Kelas is also listed in Master Jadwal Piket
+  const myPicketSchedules = getTeacherPicketSchedules(picketSchedules, currentUser, teachers);
+  const todayDayName = getIndonesianDayName();
 
   // Gender breakdown
   const maleCount = classStudents.filter((s) => s.gender === 'L').length;
@@ -309,6 +336,123 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
           </div>
         </div>
       </div>
+
+      {/* Integrated Laporan Guru Piket (Izin Keluar/Pulang & Kejadian Siswa) untuk Wali Kelas */}
+      <div className="bg-white border border-amber-200 rounded-xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-100 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <LogOut className="w-4 h-4 text-amber-600" />
+              <span>Laporan Guru Piket Kelas {myClassId} (Izin Keluar / Pulang & Kejadian)</span>
+              {classPicketReports.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold font-mono">
+                  {classPicketReports.length} Laporan
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Terintegrasi otomatis dari jurnal guru piket beserta Hari, Tanggal, Jam, Alasan keluar/pulang, dan Petugas Piket.
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'walas_laporan');
+              } catch {}
+              onNavigate('piket');
+            }}
+            className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <span>Lihat Semua Laporan Piket</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {classPicketReports.length === 0 ? (
+          <p className="text-center py-6 text-xs text-slate-400">
+            Belum ada laporan izin keluar/pulang atau kejadian dari guru piket untuk siswa kelas {myClassId}.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {classPicketReports.slice(0, 6).map((rep) => (
+              <div
+                key={rep.id}
+                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                        rep.category === 'izin_siswa'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : rep.category === 'pelanggaran_siswa'
+                          ? 'bg-rose-50 text-rose-800 border-rose-200'
+                          : 'bg-blue-50 text-blue-800 border-blue-200'
+                      }`}
+                    >
+                      {rep.category === 'izin_siswa'
+                        ? rep.leaveType || 'Izin Keluar / Pulang'
+                        : rep.category === 'pelanggaran_siswa'
+                        ? `Pelanggaran (+${rep.violationPoints || 0} Poin)`
+                        : 'Kejadian Piket'}
+                    </span>
+                    <span className="font-bold text-slate-900">{rep.studentName}</span>
+                    {rep.returnStatus && (
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-700">
+                        {rep.returnStatus}
+                        {rep.returnedAt ? ` (${rep.returnedAt})` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-600 text-[11px] leading-relaxed">
+                    <strong>Alasan / Ket:</strong> {rep.leaveReason || rep.description}
+                    {rep.escortInfo ? ` · (${rep.escortInfo})` : ''}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    Dilaporkan oleh: <strong className="text-slate-700">{rep.teacherName}</strong> (Piket Jam Ke-{rep.picketPeriod})
+                  </p>
+                </div>
+
+                <div className="shrink-0 flex sm:flex-col sm:items-end justify-between gap-1 font-mono text-[11px]">
+                  <span className="font-bold text-slate-800 bg-white border border-slate-200 px-2 py-0.5 rounded flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-blue-600" />
+                    {rep.day}, {rep.date}
+                  </span>
+                  <span className="text-slate-600 font-semibold">Pukul {rep.incidentTime} WIB</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Personal Picket Schedule Card if Wali Kelas is also in Picket Master */}
+      {myPicketSchedules.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <Shield className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="font-bold text-amber-950">Jadwal Piket Guru Saya</h4>
+              <p className="text-amber-800 mt-0.5">
+                {myPicketSchedules
+                  .map((p) => `${p.day} (Jam Ke-${p.period})${p.day === todayDayName ? ' — Hari Ini' : ''}`)
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+              } catch {}
+              onNavigate('piket');
+            }}
+            className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer shrink-0"
+          >
+            Buka Jurnal Piket →
+          </button>
+        </div>
+      )}
     </div>
   );
 };

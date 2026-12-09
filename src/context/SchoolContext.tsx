@@ -19,6 +19,8 @@ import {
   UserRole,
   BKAssignment,
   BKImportRow,
+  PicketScheduleItem,
+  PicketJournalEntry,
 } from '../types';
 import { SchoolStorage, CLASS_IDS, isTeacherBK, sanitizeScheduleItem, FullBackupPayload } from '../utils/storage';
 import { useAuth } from './AuthContext';
@@ -139,6 +141,24 @@ interface SchoolContextType {
   markNotificationRead: (id: string) => void;
   unreadNotificationCount: number;
 
+  picketSchedules: PicketScheduleItem[];
+  addPicketSchedule: (item: Omit<PicketScheduleItem, 'id'>) => void;
+  updatePicketSchedule: (id: string, updates: Partial<PicketScheduleItem>) => void;
+  deletePicketSchedule: (id: string) => void;
+  deleteAllPicketSchedules: () => void;
+  importPicketSchedulesBatch: (
+    items: Omit<PicketScheduleItem, 'id'>[],
+    mode?: 'replace' | 'append'
+  ) => { added: number };
+
+  picketJournals: PicketJournalEntry[];
+  addPicketJournal: (
+    entry: Omit<PicketJournalEntry, 'id' | 'createdAt'>,
+    linkedViolation?: Omit<ViolationRecord, 'id'>
+  ) => PicketJournalEntry;
+  updatePicketJournal: (id: string, updates: Partial<PicketJournalEntry>) => void;
+  deletePicketJournal: (id: string) => void;
+
   activityLogs: ActivityLog[];
   logAction: (action: string, category: any, details: string) => void;
   clearAllExceptAdmin: () => void;
@@ -230,6 +250,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const [attitudes, setAttitudes] = useState<AttitudeAssessment[]>(() => SchoolStorage.getAttitudes());
   const [notifications, setNotifications] = useState<SystemNotification[]>(() => SchoolStorage.getNotifications());
+  const [picketSchedules, setPicketSchedules] = useState<PicketScheduleItem[]>(() => SchoolStorage.getPicketSchedules());
+  const [picketJournals, setPicketJournals] = useState<PicketJournalEntry[]>(() => SchoolStorage.getPicketJournals());
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>(() => SchoolStorage.getActivityLogs());
 
   const cloudReadyRef = useRef<boolean>(false);
@@ -249,6 +271,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     bk_assignments: bkAssignments,
     attitudes,
     notifications,
+    picket_schedules: picketSchedules,
+    picket_journals: picketJournals,
     activity_logs: activityLogs,
   });
 
@@ -312,6 +336,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         case 'notifications':
           if (Array.isArray(payload)) setNotifications(payload as SystemNotification[]);
           break;
+        case 'picket_schedules':
+          if (Array.isArray(payload)) setPicketSchedules(payload as PicketScheduleItem[]);
+          break;
+        case 'picket_journals':
+          if (Array.isArray(payload)) setPicketJournals(payload as PicketJournalEntry[]);
+          break;
         case 'activity_logs':
           if (Array.isArray(payload)) setActivityLogs(payload as ActivityLog[]);
           break;
@@ -342,6 +372,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           'bk_assignments',
           'attitudes',
           'notifications',
+          'picket_schedules',
+          'picket_journals',
           'activity_logs',
         ];
 
@@ -459,6 +491,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     SchoolStorage.saveNotifications(notifications);
     if (cloudReadyRef.current) scheduleCollectionSync('notifications', notifications, syncActor);
   }, [notifications]);
+  useEffect(() => {
+    SchoolStorage.savePicketSchedules(picketSchedules);
+    if (cloudReadyRef.current) scheduleCollectionSync('picket_schedules', picketSchedules, syncActor);
+  }, [picketSchedules]);
+  useEffect(() => {
+    SchoolStorage.savePicketJournals(picketJournals);
+    if (cloudReadyRef.current) scheduleCollectionSync('picket_journals', picketJournals, syncActor);
+  }, [picketJournals]);
   useEffect(() => {
     SchoolStorage.saveActivityLogs(activityLogs);
     if (cloudReadyRef.current) scheduleCollectionSync('activity_logs', activityLogs, syncActor);
@@ -2083,6 +2123,158 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return visibleNotifications.filter((n) => !n.read).length;
   }, [visibleNotifications]);
 
+  // Picket Schedules (Jadwal Piket Guru) & Picket Journals (Jurnal Piket & Izin Keluar/Pulang Siswa)
+  const addPicketSchedule = (item: Omit<PicketScheduleItem, 'id'>) => {
+    const newItem: PicketScheduleItem = {
+      ...item,
+      id: `PKT_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      academicYear: item.academicYear || settings.activeAcademicYear,
+      semester: item.semester || settings.activeSemester,
+    };
+    setPicketSchedules((prev) => [...prev, newItem]);
+    logAction(
+      'Tambah Jadwal Piket',
+      'Piket',
+      `Menambahkan jadwal piket ${newItem.teacherName} (${newItem.day}, Jam Ke-${newItem.period}).`
+    );
+  };
+
+  const updatePicketSchedule = (id: string, updates: Partial<PicketScheduleItem>) => {
+    setPicketSchedules((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
+    );
+    logAction('Ubah Jadwal Piket', 'Piket', `Memperbarui jadwal piket ID ${id}.`);
+  };
+
+  const deletePicketSchedule = (id: string) => {
+    const target = picketSchedules.find((p) => p.id === id);
+    setPicketSchedules((prev) => prev.filter((item) => item.id !== id));
+    logAction(
+      'Hapus Jadwal Piket',
+      'Piket',
+      `Menghapus jadwal piket ${target?.teacherName || id} (${target?.day || '-'}).`
+    );
+  };
+
+  const deleteAllPicketSchedules = () => {
+    const count = picketSchedules.length;
+    setPicketSchedules([]);
+    logAction('Kosongkan Jadwal Piket', 'Piket', `Menghapus seluruh ${count} entri master jadwal piket guru.`);
+  };
+
+  const importPicketSchedulesBatch = (
+    items: Omit<PicketScheduleItem, 'id'>[],
+    mode: 'replace' | 'append' = 'replace'
+  ) => {
+    const prepared: PicketScheduleItem[] = items.map((item, idx) => ({
+      ...item,
+      id: `PKT_IMP_${Date.now()}_${idx}`,
+      academicYear: item.academicYear || settings.activeAcademicYear,
+      semester: item.semester || settings.activeSemester,
+    }));
+
+    if (mode === 'replace') {
+      setPicketSchedules(prepared);
+    } else {
+      setPicketSchedules((prev) => {
+        const existingKeys = new Set(
+          prev.map(
+            (p) =>
+              `${p.teacherName.trim().toLowerCase()}_${p.day.toLowerCase()}_${p.period.trim().toLowerCase()}`
+          )
+        );
+        const nonDuplicates = prepared.filter((p) => {
+          const k = `${p.teacherName.trim().toLowerCase()}_${p.day.toLowerCase()}_${p.period.trim().toLowerCase()}`;
+          if (existingKeys.has(k)) return false;
+          existingKeys.add(k);
+          return true;
+        });
+        return [...prev, ...nonDuplicates];
+      });
+    }
+
+    logAction(
+      'Import Master Jadwal Piket',
+      'Import',
+      `Mengimpor ${prepared.length} jadwal piket guru (mode: ${mode === 'replace' ? 'Timpa Semua' : 'Tambah Baru'}).`
+    );
+    return { added: prepared.length };
+  };
+
+  const addPicketJournal = (
+    entry: Omit<PicketJournalEntry, 'id' | 'createdAt'>,
+    linkedViolation?: Omit<ViolationRecord, 'id'>
+  ): PicketJournalEntry => {
+    let createdViolationId: string | undefined = entry.violationId;
+
+    if (linkedViolation) {
+      // Automatically create an official ViolationRecord (updates points + triggers Walas/BK/Kepsek tiered alerts)
+      addViolation(linkedViolation);
+      createdViolationId = `PKT_VIO_${Date.now()}`;
+    }
+
+    const newEntry: PicketJournalEntry = {
+      ...entry,
+      id: `PKTJ_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      violationId: createdViolationId,
+      createdAt: new Date().toISOString(),
+    };
+
+    setPicketJournals((prev) => [newEntry, ...prev]);
+
+    const categoryLabel =
+      newEntry.category === 'izin_siswa'
+        ? newEntry.leaveType || 'Izin Keluar/Pulang Siswa'
+        : newEntry.category === 'pelanggaran_siswa'
+        ? `Pelanggaran Siswa (+${newEntry.violationPoints || 0} Poin)`
+        : 'Kejadian Luar Kelas';
+
+    logAction(
+      'Input Jurnal Piket Guru',
+      'Piket',
+      `${newEntry.teacherName} mencatat ${categoryLabel}${
+        newEntry.studentName ? ` - ${newEntry.studentName} (${newEntry.classId || '-'})` : ''
+      } pada ${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime}.`
+    );
+
+    // Send real-time notification to Wali Kelas (and Kepala Sekolah) whenever a student leave/incident is reported
+    if (newEntry.classId && (newEntry.category === 'izin_siswa' || (newEntry.category === 'kejadian_umum' && newEntry.studentName))) {
+      const walasName = classes.find((c) => c.classId === newEntry.classId)?.homeroomTeacherName;
+      addNotification({
+        title:
+          newEntry.category === 'izin_siswa'
+            ? `Laporan Piket (${newEntry.leaveType || 'Izin Keluar/Pulang'}): ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`
+            : `Laporan Kejadian Piket: ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`,
+        message: `${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime} (Piket Jam Ke-${newEntry.picketPeriod}) · Guru Piket: ${newEntry.teacherName}. Alasan/Keterangan: ${newEntry.leaveReason || newEntry.description}.${
+          walasName ? ` Diteruskan ke Wali Kelas ${walasName}.` : ''
+        }`,
+        type: newEntry.category === 'izin_siswa' ? 'warning' : 'info',
+        targetRoles: ['wali_kelas', 'kepala_sekolah', 'admin_operator'],
+        targetClassId: newEntry.classId,
+        actionLink: 'piket',
+      });
+    }
+
+    return newEntry;
+  };
+
+  const updatePicketJournal = (id: string, updates: Partial<PicketJournalEntry>) => {
+    setPicketJournals((prev) =>
+      prev.map((entry) => (entry.id === id ? { ...entry, ...updates } : entry))
+    );
+    logAction('Perbarui Jurnal Piket', 'Piket', `Memperbarui catatan jurnal piket ID ${id}.`);
+  };
+
+  const deletePicketJournal = (id: string) => {
+    const target = picketJournals.find((j) => j.id === id);
+    setPicketJournals((prev) => prev.filter((entry) => entry.id !== id));
+    logAction(
+      'Hapus Jurnal Piket',
+      'Piket',
+      `Menghapus jurnal piket ${target?.teacherName || id} (${target?.date || '-'}).`
+    );
+  };
+
   const [isDataProtected, setIsDataProtected] = useState<boolean>(true);
 
   const exportDataBackup = () => {
@@ -2106,6 +2298,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         bkAssignments,
         attitudes,
         notifications,
+        picketSchedules,
+        picketJournals,
         activityLogs,
         users: allUsers,
       };
@@ -2156,6 +2350,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (Array.isArray(parsed.bkAssignments)) setBkAssignments(parsed.bkAssignments);
       if (Array.isArray(parsed.attitudes)) setAttitudes(parsed.attitudes);
       if (Array.isArray(parsed.notifications)) setNotifications(parsed.notifications);
+      if (Array.isArray(parsed.picketSchedules)) setPicketSchedules(parsed.picketSchedules);
+      if (Array.isArray(parsed.picketJournals)) setPicketJournals(parsed.picketJournals);
       if (Array.isArray(parsed.activityLogs)) setActivityLogs(parsed.activityLogs);
       if (Array.isArray(parsed.users)) replaceAllUsers(parsed.users);
 
@@ -2186,6 +2382,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBkAssignments([]);
     setAttitudes([]);
     setNotifications([]);
+    setPicketSchedules([]);
+    setPicketJournals([]);
     replaceAllUsers([]);
     setActivityLogs([]);
   };
@@ -2283,6 +2481,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addNotification,
         markNotificationRead,
         unreadNotificationCount,
+        picketSchedules,
+        addPicketSchedule,
+        updatePicketSchedule,
+        deletePicketSchedule,
+        deleteAllPicketSchedules,
+        importPicketSchedulesBatch,
+        picketJournals,
+        addPicketJournal,
+        updatePicketJournal,
+        deletePicketJournal,
         activityLogs,
         logAction,
       }}
