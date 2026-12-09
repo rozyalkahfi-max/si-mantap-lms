@@ -467,6 +467,13 @@ export function validateTeachersImport(
   let invalidCount = 0;
   let dupCount = 0;
 
+  // Compute max numeric Gxx code currently in use to avoid ever colliding with existing teacher codes
+  const usedCodes = new Set(existingTeachers.map((t) => (t.teacherCode || '').trim().toUpperCase()));
+  let nextCodeNum = existingTeachers.reduce((max, t) => {
+    const m = /^G(\d+)$/i.exec((t.teacherCode || '').trim());
+    return m ? Math.max(max, parseInt(m[1], 10)) : max;
+  }, 0);
+
   rawRows.forEach((row, idx) => {
     const rowNum = idx + 2;
     const username = String(row['Username'] || row['username'] || '').trim().toLowerCase();
@@ -516,13 +523,26 @@ export function validateTeachersImport(
       errors.push(`Wali Kelas '${waliKelas}' tidak terdaftar dalam data kelas sekolah (Tersedia: ${availableClasses.slice(0, 8).join(', ')}...)`);
     }
 
-    // Lookup existing teacher code or assign sequential code
+    // Lookup existing teacher code, explicit Excel Kode Guru column, or allocate next unused Gxx
+    const explicitCode = String(
+      row['Kode Guru'] || row['kode guru'] || row['kode_guru'] || row['Kode'] || row['teacherCode'] || ''
+    )
+      .trim()
+      .toUpperCase();
+
     let teacherCode = 'G99';
     const matchExisting = existingTeachers.find((t) => t.username.toLowerCase() === username);
     if (matchExisting) {
-      teacherCode = matchExisting.teacherCode;
+      teacherCode = explicitCode || matchExisting.teacherCode;
+    } else if (explicitCode && !usedCodes.has(explicitCode)) {
+      teacherCode = explicitCode;
+      usedCodes.add(explicitCode);
     } else {
-      teacherCode = `G${String(existingTeachers.length + idx + 1).padStart(2, '0')}`;
+      do {
+        nextCodeNum += 1;
+        teacherCode = `G${String(nextCodeNum).padStart(2, '0')}`;
+      } while (usedCodes.has(teacherCode));
+      usedCodes.add(teacherCode);
     }
 
     // Check duplicate username
@@ -694,13 +714,45 @@ export function validateScheduleImport(
       errors.push(`Jam Ke- harus bernilai antara 1 sampai 8 (ditemukan: ${jamKeRaw})`);
     }
 
-    // Resolve teacher
-    let resolvedTeacher = existingTeachers.find(
-      (t) => (rawTeacherCode && t.teacherCode === rawTeacherCode) || (rawTeacherName && t.name.toLowerCase().includes(rawTeacherName.toLowerCase()))
-    );
+    // Resolve teacher safely: exact normalized name match first so shifted codes never bind wrong teacher
+    const normalizeNameForMatch = (n: string) =>
+      n
+        .toLowerCase()
+        .replace(/\b(dr|dra|drs|ir|hj|h|prof|apt)\.?\b/gi, '')
+        .replace(/,\s*[a-z0-9\.\s]+/gi, '')
+        .replace(/[^\w\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
-    const teacherCode = resolvedTeacher ? resolvedTeacher.teacherCode : (rawTeacherCode || `G${String(idx + 1).padStart(2, '0')}`);
-    const teacherName = resolvedTeacher ? resolvedTeacher.name : (rawTeacherName || `Guru ${teacherCode}`);
+    const normRawName = rawTeacherName ? normalizeNameForMatch(rawTeacherName) : '';
+    let resolvedTeacher =
+      (normRawName.length >= 3
+        ? existingTeachers.find((t) => normalizeNameForMatch(t.name) === normRawName)
+        : undefined) ||
+      (rawTeacherName
+        ? existingTeachers.find(
+            (t) => t.name.toLowerCase().trim() === rawTeacherName.toLowerCase().trim()
+          )
+        : undefined) ||
+      (rawTeacherCode
+        ? existingTeachers.find(
+            (t) =>
+              t.teacherCode.toUpperCase() === rawTeacherCode.toUpperCase() &&
+              (!normRawName ||
+                normRawName.length < 3 ||
+                normalizeNameForMatch(t.name) === normRawName)
+          )
+        : undefined) ||
+      (normRawName.length >= 3
+        ? existingTeachers.find((t) => normalizeNameForMatch(t.name).includes(normRawName))
+        : undefined);
+
+    const teacherCode = resolvedTeacher
+      ? resolvedTeacher.teacherCode
+      : rawTeacherCode || `G${String(idx + 1).padStart(2, '0')}`;
+    const teacherName = resolvedTeacher
+      ? resolvedTeacher.name
+      : rawTeacherName || `Guru ${teacherCode}`;
 
     // Resolve subject code
     let resolvedSubject = existingSubjects.find(

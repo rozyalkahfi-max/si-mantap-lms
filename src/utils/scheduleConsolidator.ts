@@ -80,9 +80,18 @@ export function consolidateScheduleItems(items: ScheduleItem[]): ConsolidatedSch
       const sameSubject =
         current.subjectCode.trim().toUpperCase() === item.subjectCode.trim().toUpperCase() ||
         current.subjectName.trim().toLowerCase() === item.subjectName.trim().toLowerCase();
-      const sameTeacher =
-        (current.teacherCode && item.teacherCode && current.teacherCode.trim().toUpperCase() === item.teacherCode.trim().toUpperCase()) ||
-        current.teacherName.trim().toLowerCase() === item.teacherName.trim().toLowerCase();
+      const curName = (current.teacherName || '').trim().toLowerCase();
+      const itemName = (item.teacherName || '').trim().toLowerCase();
+      const bothNamed =
+        Boolean(curName && itemName) &&
+        !/^guru\s+g?\d+$/i.test(curName) &&
+        !/^guru\s+g?\d+$/i.test(itemName);
+      const sameTeacher = bothNamed
+        ? curName === itemName
+        : (current.teacherCode &&
+            item.teacherCode &&
+            current.teacherCode.trim().toUpperCase() === item.teacherCode.trim().toUpperCase()) ||
+          curName === itemName;
 
       // Check temporal contiguity:
       // 1) Period is directly sequential (e.g. 1 then 2)
@@ -138,11 +147,18 @@ export function getTeacherConsolidatedSchedules(
   teacherCode?: string,
   teacherName?: string
 ): ConsolidatedScheduleItem[] {
+  const cleanTargetName = (teacherName || '').trim().toLowerCase();
+  const cleanTargetCode = (teacherCode || '').trim().toLowerCase();
+
   const teacherSchedules = schedules.filter((s) => {
-    if (teacherCode && s.teacherCode && s.teacherCode.trim().toLowerCase() === teacherCode.trim().toLowerCase()) {
-      return true;
+    const sName = (s.teacherName || '').trim().toLowerCase();
+    const sCode = (s.teacherCode || '').trim().toLowerCase();
+    const hasRealScheduleName = Boolean(sName) && !/^guru\s+g?\d+$/i.test(sName) && !/^g\d+$/i.test(sName);
+
+    if (hasRealScheduleName && cleanTargetName) {
+      return sName === cleanTargetName;
     }
-    if (teacherName && s.teacherName && s.teacherName.trim().toLowerCase() === teacherName.trim().toLowerCase()) {
+    if (cleanTargetCode && sCode && sCode === cleanTargetCode) {
       return true;
     }
     return false;

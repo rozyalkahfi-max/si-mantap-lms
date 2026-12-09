@@ -1,4 +1,4 @@
-import { Teacher, ScheduleItem, UserAccount, Subject } from '../types';
+import { Teacher, ScheduleItem, UserAccount } from '../types';
 import { consolidateScheduleItems, ConsolidatedScheduleItem } from './scheduleConsolidator';
 
 /**
@@ -16,6 +16,12 @@ export function normalizePersonName(name: string): string {
     .trim();
 }
 
+const isPlaceholderTeacherName = (name: string): boolean => {
+  const trimmed = (name || '').trim().toLowerCase();
+  if (!trimmed) return true;
+  return /^guru\s+g?\d+$/i.test(trimmed) || /^g\d+$/i.test(trimmed);
+};
+
 export interface TeacherProfileResolution {
   teacher: Teacher | null;
   teacherCode: string;
@@ -26,7 +32,8 @@ export interface TeacherProfileResolution {
 
 /**
  * Resolves the Teacher master entity from currentUser with high precision.
- * Prevents defaulting to arbitrary codes like G01.
+ * Prioritizes unique username / ID / exact normalized name before teacherCode
+ * so shifted or re-numbered teacher codes can never resolve to another teacher.
  */
 export function resolveTeacherProfile(
   currentUser: UserAccount | null | undefined,
@@ -47,35 +54,46 @@ export function resolveTeacherProfile(
   const cleanName = (currentUser.name || '').trim();
   const normUserName = normalizePersonName(cleanName);
 
-  // 1. Match by teacherCode in master teachers
   let matchedTeacher: Teacher | null = null;
-  if (cleanUserCode) {
-    matchedTeacher = teachers.find(
-      (t) => (t.teacherCode || '').trim().toLowerCase() === cleanUserCode
-    ) || null;
+
+  // 1. Match by unique username first (most authoritative identity)
+  if (cleanUsername) {
+    matchedTeacher =
+      teachers.find((t) => (t.username || '').trim().toLowerCase() === cleanUsername) || null;
   }
 
-  // 2. Match by username
-  if (!matchedTeacher && cleanUsername) {
-    matchedTeacher = teachers.find(
-      (t) => (t.username || '').trim().toLowerCase() === cleanUsername
-    ) || null;
-  }
-
-  // 3. Match by ID (handling USR_ prefix)
+  // 2. Match by ID (handling USR_ prefix)
   if (!matchedTeacher && currentUser.id) {
     const rawId = currentUser.id.replace(/^USR_/, '').trim().toLowerCase();
-    matchedTeacher = teachers.find(
-      (t) => (t.id || '').trim().toLowerCase() === rawId
-    ) || null;
+    matchedTeacher =
+      teachers.find((t) => (t.id || '').trim().toLowerCase() === rawId) || null;
   }
 
-  // 4. Match by normalized name
+  // 3. Match by exact normalized person name
   if (!matchedTeacher && normUserName.length >= 3) {
-    matchedTeacher = teachers.find((t) => {
-      const normT = normalizePersonName(t.name);
-      return normT === normUserName && normT.length >= 3;
-    }) || null;
+    matchedTeacher =
+      teachers.find((t) => {
+        const normT = normalizePersonName(t.name);
+        return normT === normUserName && normT.length >= 3;
+      }) || null;
+  }
+
+  // 4. Fallback to teacherCode ONLY if name does not contradict another real teacher
+  if (!matchedTeacher && cleanUserCode) {
+    const byCode = teachers.find(
+      (t) => (t.teacherCode || '').trim().toLowerCase() === cleanUserCode
+    );
+    if (byCode) {
+      const normCodeTeacher = normalizePersonName(byCode.name);
+      if (
+        !normUserName ||
+        normUserName.length < 3 ||
+        !normCodeTeacher ||
+        normCodeTeacher === normUserName
+      ) {
+        matchedTeacher = byCode;
+      }
+    }
   }
 
   const teacherCode = matchedTeacher?.teacherCode || currentUser.teacherCode || '';
@@ -93,7 +111,8 @@ export function resolveTeacherProfile(
 
 /**
  * Strictly filters schedules so a teacher ONLY sees their own teaching assignments.
- * Never leaks other teachers' classes or schedules.
+ * Guards against code collisions/shifts by verifying teacherName whenever present:
+ * a schedule belonging to a different named teacher is NEVER leaked even if teacherCode matches.
  */
 export function getTeacherSchedules(
   schedules: ScheduleItem[],
@@ -139,20 +158,23 @@ export function getTeacherSchedules(
   return schedules.filter((s) => {
     const sCode = (s.teacherCode || '').trim().toLowerCase();
     const sName = (s.teacherName || '').trim().toLowerCase();
+    const normS = normalizePersonName(sName);
+    const hasRealScheduleName = Boolean(sName) && !isPlaceholderTeacherName(sName);
 
-    // 1. Strict teacher code match (e.g. "G01", "G03")
-    if (sCode && validCodes.has(sCode)) return true;
-
-    // 2. Strict exact name match
-    if (sName && validNames.has(sName)) return true;
-
-    // 3. Normalized person name equality
-    if (sName) {
-      const normS = normalizePersonName(sName);
+    // 1. Exact or normalized person name match (most reliable when schedule carries teacherName)
+    if (hasRealScheduleName) {
+      if (validNames.has(sName)) return true;
       if (normS.length >= 3 && validNormNames.has(normS)) return true;
+
+      // CRITICAL SAFEGUARD: If schedule explicitly names a DIFFERENT teacher,
+      // reject it even if teacherCode happens to match (prevents cross-teacher leakage on code shift!)
+      if (validNormNames.size > 0 && normS.length >= 3) {
+        return false;
+      }
     }
 
-    // 4. Code matches username
+    // 2. Fallback to teacherCode / username only when schedule has no real teacher name
+    if (sCode && validCodes.has(sCode)) return true;
     if (sCode && validUsernames.has(sCode)) return true;
 
     return false;

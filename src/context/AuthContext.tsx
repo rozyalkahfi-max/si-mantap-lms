@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { UserAccount, UserRole, Teacher } from '../types';
 import { SchoolStorage } from '../utils/storage';
+import { normalizePersonName } from '../utils/teacherScheduleHelper';
 import {
   supabase,
   isSupabaseConfigured,
@@ -70,14 +71,24 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const detectTeacherRoles = (matchedTeacher: Teacher) => {
+  const normTeacherName = normalizePersonName(matchedTeacher.name);
   const allClasses = SchoolStorage.getClasses();
-  const matchedHomeroomClass = allClasses.find(
-    (c) =>
-      (matchedTeacher.teacherCode &&
-        c.homeroomTeacherId?.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()) ||
+  const matchedHomeroomClass = allClasses.find((c) => {
+    const classTeacherName = (c.homeroomTeacherName || '').trim();
+    const normClassTeacher = normalizePersonName(classTeacherName);
+    if (normClassTeacher.length >= 3 && normTeacherName.length >= 3) {
+      if (normClassTeacher === normTeacherName) return true;
+      // Reject if class explicitly names a different homeroom teacher
+      return false;
+    }
+    return (
       c.homeroomTeacherId?.toLowerCase() === matchedTeacher.username.toLowerCase() ||
-      c.homeroomTeacherName?.toLowerCase().trim() === matchedTeacher.name.toLowerCase().trim()
-  );
+      Boolean(
+        matchedTeacher.teacherCode &&
+          c.homeroomTeacherId?.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()
+      )
+    );
+  });
 
   const detectedClassId = matchedTeacher.classId || matchedHomeroomClass?.classId;
   const detectedTeacherCode = matchedTeacher.teacherCode;
@@ -96,12 +107,18 @@ const detectTeacherRoles = (matchedTeacher: Teacher) => {
   if (isWalas) detectedRoles.push('wali_kelas');
 
   const allSchedules = SchoolStorage.getSchedules();
-  const hasTeachingSchedules = allSchedules.some(
-    (s) =>
-      (matchedTeacher.teacherCode &&
-        s.teacherCode.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()) ||
-      s.teacherName.toLowerCase().includes(matchedTeacher.name.toLowerCase())
-  );
+  const hasTeachingSchedules = allSchedules.some((s) => {
+    const rawSName = (s.teacherName || '').trim();
+    const normSName = normalizePersonName(rawSName);
+    const isPlaceholder = !rawSName || /^guru\s+g?\d+$/i.test(rawSName) || /^g\d+$/i.test(rawSName);
+    if (!isPlaceholder && normSName.length >= 3 && normTeacherName.length >= 3) {
+      return normSName === normTeacherName;
+    }
+    return Boolean(
+      matchedTeacher.teacherCode &&
+        s.teacherCode.toLowerCase() === matchedTeacher.teacherCode.toLowerCase()
+    );
+  });
 
   const cleanSub = (matchedTeacher.subject || '').toLowerCase().trim();
   const isPureBkSubject =

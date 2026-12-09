@@ -337,12 +337,16 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       return attendanceSessions.filter((ses) => {
         const sCode = (ses.teacherCode || '').trim().toLowerCase();
         const sName = (ses.teacherName || '').trim().toLowerCase();
-        if (sCode && validCodes.has(sCode)) return true;
-        if (sName && validNames.has(sName)) return true;
-        if (sName) {
-          const normS = normalizePersonName(sName);
+        const normS = normalizePersonName(sName);
+        const hasRealName = Boolean(sName) && !/^guru\s+g?\d+$/i.test(sName) && !/^g\d+$/i.test(sName);
+
+        if (hasRealName) {
+          if (validNames.has(sName)) return true;
           if (normS.length >= 3 && validNormNames.has(normS)) return true;
+          if (validNormNames.size > 0 && normS.length >= 3) return false;
         }
+
+        if (sCode && validCodes.has(sCode)) return true;
         if (sCode && validUsernames.has(sCode)) return true;
         return false;
       });
