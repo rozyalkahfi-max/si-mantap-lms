@@ -23,6 +23,7 @@ import {
   getTeacherPicketSchedules,
   getIndonesianDayName,
 } from '../../utils/teacherScheduleHelper';
+import { formatJamKeDisplay, getBellSlotByLabel } from '../../utils/schoolBellSchedule';
 
 export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
@@ -409,7 +410,7 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
                     {rep.escortInfo ? ` · (${rep.escortInfo})` : ''}
                   </p>
                   <p className="text-[10px] text-slate-500">
-                    Dilaporkan oleh: <strong className="text-slate-700">{rep.teacherName}</strong> (Piket Jam Ke-{rep.picketPeriod})
+                    Dilaporkan oleh: <strong className="text-slate-700">{rep.teacherName}</strong> (Piket {formatJamKeDisplay(rep.picketPeriod)})
                   </p>
                 </div>
 
@@ -435,7 +436,12 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
               <h4 className="font-bold text-amber-950">Jadwal Piket Guru Saya</h4>
               <p className="text-amber-800 mt-0.5">
                 {myPicketSchedules
-                  .map((p) => `${p.day} (Jam Ke-${p.period})${p.day === todayDayName ? ' — Hari Ini' : ''}`)
+                  .map((p) => {
+                    const pukul = p.timeRange || getBellSlotByLabel(p.day, p.period)?.pukul;
+                    return `${p.day} (${formatJamKeDisplay(p.period)}${pukul ? ` · ${pukul}` : ''})${
+                      p.day === todayDayName ? ' — Hari Ini' : ''
+                    }`;
+                  })
                   .join(' · ')}
               </p>
             </div>

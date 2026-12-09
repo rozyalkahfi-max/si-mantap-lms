@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Shield,
   ClipboardList,
+  Coffee,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -25,8 +26,16 @@ import {
   getTeacherPicketSchedules,
   getTeacherPicketJournals,
 } from '../../utils/teacherScheduleHelper';
+import {
+  getBellSlotsForDay,
+  getBellSlotByLabel,
+  formatJamKeDisplay,
+  getSlotSortOrder,
+  normalizePicketPeriodLabel,
+  SCHOOL_DAYS,
+} from '../../utils/schoolBellSchedule';
 
-const DAYS_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const DAYS_LIST = SCHOOL_DAYS;
 
 export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const { schedules, attendanceSessions, settings, teachers, picketSchedules, picketJournals } = useSchool();
@@ -37,8 +46,8 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
     const dayIndex = new Date().getDay(); // 0 is Sunday, 1 is Monday ...
     const idDays = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
     const currentName = idDays[dayIndex];
-    // If weekend Sunday, default to Senin for school schedule context
-    return currentName === 'Minggu' ? 'Senin' : currentName;
+    // If weekend (Sabtu/Minggu), default to Senin for 5-day school schedule context
+    return currentName === 'Minggu' || currentName === 'Sabtu' ? 'Senin' : currentName;
   }, []);
 
   // Selected day state defaults to today's day (e.g. Senin)
@@ -77,7 +86,12 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
 
   // Integrated Jadwal Piket Guru for this teacher (appears automatically if uploaded in Picket Master)
   const myPicketSchedules = useMemo(() => {
-    return getTeacherPicketSchedules(picketSchedules, currentUser, teachers);
+    const dayOrder: Record<string, number> = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
+    return [...getTeacherPicketSchedules(picketSchedules, currentUser, teachers)].sort((a, b) => {
+      const dDiff = (dayOrder[a.day] || 99) - (dayOrder[b.day] || 99);
+      if (dDiff !== 0) return dDiff;
+      return getSlotSortOrder(a.day, a.period) - getSlotSortOrder(b.day, b.period);
+    });
   }, [picketSchedules, currentUser, teachers]);
 
   const myPicketJournals = useMemo(() => {
@@ -87,6 +101,10 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
   const myTodayPicket = useMemo(() => {
     return myPicketSchedules.filter((p) => p.day === todayDayName);
   }, [myPicketSchedules, todayDayName]);
+
+  const selectedDayBellSlots = useMemo(() => getBellSlotsForDay(selectedDay), [selectedDay]);
+  const selectedDayLessonCount = selectedDay === 'Jumat' ? 7 : 9;
+  const selectedDayBreakCount = selectedDay === 'Jumat' ? 2 : 3;
 
   // Today's date string
   const todayDateStr = new Date().toISOString().split('T')[0];
@@ -209,7 +227,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Data pembelajaran langsung tersinkronisasi dengan akun Anda. Klik jadwal untuk langsung membuka lembar presensi.
+              Struktur jam sekolah hari {selectedDay}: <strong className="text-slate-700">{selectedDayLessonCount} Jam Pelajaran</strong> + <strong className="text-amber-700">{selectedDayBreakCount} Istirahat</strong>. Klik jadwal mengajar Anda untuk langsung membuka lembar presensi.
             </p>
           </div>
 
@@ -263,79 +281,117 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
           })}
         </div>
 
-        {/* Schedule List */}
-        <div className="space-y-3 pt-2">
-          {daySchedules.length === 0 ? (
-            <div className="text-center py-10 px-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-              <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-xs font-bold text-slate-700">
-                Tidak ada jadwal mengajar pada hari {selectedDay}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-1 max-w-md mx-auto">
-                Anda memiliki jadwal mengajar pada hari lain:
-              </p>
-              <div className="flex flex-wrap justify-center gap-2 mt-3">
-                {DAYS_LIST.filter((d) => (scheduleDaysSummary[d] || 0) > 0).map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setSelectedDay(d)}
-                    className="px-2.5 py-1 bg-white border border-slate-300 hover:border-blue-500 text-slate-700 hover:text-blue-700 rounded-md text-[11px] font-medium cursor-pointer shadow-2xs"
-                  >
-                    {d} ({scheduleDaysSummary[d]} sesi)
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            daySchedules.map((sch) => {
+        {/* Full Chronological School Bell Timeline (9 JP + 3 Istirahat Senin-Kamis; 7 JP + 2 Istirahat Jumat) */}
+        <div className="space-y-2 pt-2">
+          {selectedDayBellSlots.map((slot) => {
+            const picketShift = myPicketSchedules.find(
+              (p) =>
+                p.day === selectedDay &&
+                normalizePicketPeriodLabel(p.period).toLowerCase() === slot.label.toLowerCase()
+            );
+
+            if (slot.type === 'break') {
+              return (
+                <div
+                  key={slot.id}
+                  className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                    picketShift
+                      ? 'bg-amber-100/80 border-amber-400 text-amber-950'
+                      : 'bg-amber-50/70 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold">
+                      <Coffee className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>{slot.displayLabel}</span>
+                    </span>
+                    <span className="font-mono font-bold text-[11px] bg-white/80 border border-amber-300/80 px-2 py-0.5 rounded text-amber-900">
+                      {slot.pukul} WIB
+                    </span>
+                    {slot.note && (
+                      <span className="text-[11px] text-amber-800/90">· {slot.note}</span>
+                    )}
+                  </div>
+
+                  {picketShift && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold">
+                        <Shield className="w-3 h-3" />
+                        <span>Tugas Piket Anda</span>
+                      </span>
+                      <button
+                        onClick={() => {
+                          try {
+                            window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+                          } catch {}
+                          onNavigate('piket');
+                        }}
+                        className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                      >
+                        Isi Jurnal Piket
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            // Lesson slot (Jam Ke-1 .. 9 or 1 .. 7 on Jumat)
+            const matchedSch = daySchedules.find(
+              (s) =>
+                slot.periodNumber !== undefined &&
+                (s.period === slot.periodNumber || s.rawPeriods.includes(slot.periodNumber))
+            );
+
+            if (matchedSch) {
               const isSubmitted =
                 selectedDay === todayDayName &&
                 attendanceSessions.some(
                   (ses) =>
                     ses.date === todayDateStr &&
-                    (ses.scheduleId === sch.id ||
-                      sch.allScheduleIds.includes(ses.scheduleId) ||
-                      (ses.classId === sch.classId &&
-                        ses.subjectCode === sch.subjectCode &&
-                        ses.period === sch.period))
+                    (ses.scheduleId === matchedSch.id ||
+                      matchedSch.allScheduleIds.includes(ses.scheduleId) ||
+                      (ses.classId === matchedSch.classId &&
+                        ses.subjectCode === matchedSch.subjectCode &&
+                        ses.period === matchedSch.period))
                 );
 
               return (
                 <div
-                  key={sch.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
+                  key={slot.id}
+                  className="p-3.5 rounded-xl border border-blue-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 flex flex-col items-center justify-center font-bold">
-                      <span className="text-[9px] uppercase tracking-wider text-blue-600 font-semibold">Kelas</span>
-                      <span className="text-base font-mono leading-none">{sch.classId}</span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-24 sm:w-28 shrink-0 px-2.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-center">
+                      <span className="block text-[11px] font-bold">{slot.displayLabel}</span>
+                      <span className="block text-[10px] font-mono text-blue-700 mt-0.5">{slot.pukul}</span>
                     </div>
 
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-slate-900 text-sm">{sch.subjectName}</span>
-                        <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                          {sch.periodDisplay}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-blue-700 text-white font-mono font-bold text-[11px]">
+                          Kelas {matchedSch.classId}
                         </span>
-                        {sch.periodCount > 1 && (
-                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
-                            {sch.periodCount} JP Terpadu (Presensi 1x)
+                        <span className="font-bold text-slate-900 text-sm">{matchedSch.subjectName}</span>
+                        {matchedSch.periodCount > 1 && (
+                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                            {matchedSch.periodDisplay} ({matchedSch.periodCount} JP)
                           </span>
                         )}
-                        <span className="text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                          Kode: {sch.subjectCode}
-                        </span>
+                        {picketShift && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                            <Shield className="w-3 h-3" />
+                            <span>Piket</span>
+                          </span>
+                        )}
                       </div>
-                      <p className="text-slate-500 font-mono text-[11px] mt-1 flex items-center gap-2">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        <span>Pukul: {sch.timeDisplay} WIB</span>
-                        <span>·</span>
-                        <span>Pengajar: {sch.teacherName} ({sch.teacherCode})</span>
+                      <p className="text-slate-500 text-[11px] mt-1">
+                        Kode Mapel: <strong className="font-mono text-slate-700">{matchedSch.subjectCode}</strong> · Pengajar: {matchedSch.teacherName}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     {isSubmitted ? (
                       <span className="flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg font-semibold text-xs">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -345,22 +401,78 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
                       <button
                         onClick={() => {
                           try {
-                            sessionStorage.setItem('SIMANTAP_targetScheduleId', sch.id);
+                            sessionStorage.setItem('SIMANTAP_targetScheduleId', matchedSch.id);
                             sessionStorage.setItem('SIMANTAP_targetDate', todayDateStr);
                           } catch {}
                           onNavigate('attendance');
                         }}
-                        className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
                       >
                         <CheckSquare className="w-3.5 h-3.5" />
-                        <span>Buka Presensi Siswa</span>
+                        <span>Buka Presensi</span>
                       </button>
                     )}
                   </div>
                 </div>
               );
-            })
-          )}
+            }
+
+            // Not teaching a class in this period: either on picket duty or free slot
+            return (
+              <div
+                key={slot.id}
+                className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                  picketShift
+                    ? 'bg-amber-50/70 border-amber-300'
+                    : 'bg-slate-50/70 border-slate-200/80'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-24 sm:w-28 shrink-0 px-2.5 py-1.5 rounded-lg text-center border ${
+                      picketShift
+                        ? 'bg-amber-100 border-amber-300 text-amber-950'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-bold">{slot.displayLabel}</span>
+                    <span className="block text-[10px] font-mono opacity-80">{slot.pukul}</span>
+                  </div>
+
+                  {picketShift ? (
+                    <div className="min-w-0">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-amber-950">
+                        <Shield className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>Tugas Piket Guru (Di Luar Kelas)</span>
+                      </span>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        Bertugas mencatat kejadian luar kelas, izin siswa, dan pelanggaran jam piket.
+                      </p>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 italic flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                      <span>Jam Kosong / Tidak Ada Jadwal Mengajar</span>
+                    </span>
+                  )}
+                </div>
+
+                {picketShift && (
+                  <button
+                    onClick={() => {
+                      try {
+                        window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+                      } catch {}
+                      onNavigate('piket');
+                    }}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                  >
+                    Isi Jurnal Piket
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -411,6 +523,8 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {myPicketSchedules.map((pkt) => {
               const isToday = pkt.day === todayDayName;
+              const pukul = pkt.timeRange || getBellSlotByLabel(pkt.day, pkt.period)?.pukul;
+              const isBreak = pkt.period.toLowerCase().includes('istirahat');
               return (
                 <div
                   key={pkt.id}
@@ -421,13 +535,21 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
                   }`}
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-slate-900 text-sm">{pkt.day}</span>
-                      <span className="font-mono font-bold text-[11px] px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                        Jam Ke-{pkt.period}
+                      <span
+                        className={`font-mono font-bold text-[11px] px-2 py-0.5 rounded ${
+                          isBreak
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : 'bg-blue-100 text-blue-800'
+                        }`}
+                      >
+                        {formatJamKeDisplay(pkt.period)}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600 mt-1">{pkt.teacherName}</p>
+                    <p className="text-[11px] font-mono text-slate-600 mt-1">
+                      {pukul ? `Pukul ${pukul} WIB` : pkt.teacherName}
+                    </p>
                   </div>
                   {isToday ? (
                     <span className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold shrink-0">

@@ -1,30 +1,17 @@
 import { ScheduleItem, AttendanceSession } from '../types';
+import { getLessonPeriodTime } from './schoolBellSchedule';
 
 export interface ConsolidatedScheduleItem extends ScheduleItem {
   allScheduleIds: string[]; // List of original ScheduleItem IDs merged together
   periodDisplay: string;    // e.g. "Jam Ke-1" or "Jam Ke-1 s/d 2"
   periodCount: number;      // e.g. 2
   rawPeriods: number[];     // e.g. [1, 2]
-  timeDisplay: string;      // e.g. "09:30 - 10:50"
+  timeDisplay: string;      // e.g. "07:00 - 08:35"
 }
 
 /**
- * Standard period slot fallback times in SMP (40-45 mins per jam)
- */
-const STANDARD_PERIOD_TIMES: Record<number, { start: string; end: string }> = {
-  1: { start: '07:00', end: '07:45' },
-  2: { start: '07:45', end: '08:30' },
-  3: { start: '08:30', end: '09:15' },
-  4: { start: '09:45', end: '10:30' },
-  5: { start: '10:30', end: '11:15' },
-  6: { start: '11:15', end: '12:00' },
-  7: { start: '12:30', end: '13:15' },
-  8: { start: '13:15', end: '14:00' },
-};
-
-/**
  * Consolidates contiguous teaching periods for the same class + same subject + same day + same teacher
- * into a single unified session (e.g. 09:30 - 10:50, Jam Ke-1 s/d 2).
+ * into a single unified session (e.g. 07:00 - 08:35, Jam Ke-1 s/d 2).
  */
 export function consolidateScheduleItems(items: ScheduleItem[]): ConsolidatedScheduleItem[] {
   if (!items || items.length === 0) return [];
@@ -56,8 +43,9 @@ export function consolidateScheduleItems(items: ScheduleItem[]): ConsolidatedSch
     let current: ConsolidatedScheduleItem | null = null;
 
     sorted.forEach((item) => {
-      const rawStart = (item.startTime || STANDARD_PERIOD_TIMES[item.period]?.start || '07:00').trim().replace('.', ':');
-      const rawEnd = (item.endTime || STANDARD_PERIOD_TIMES[item.period]?.end || (item.period <= 3 ? '09:15' : '12:00')).trim().replace('.', ':');
+      const fallbackSlot = getLessonPeriodTime(day, item.period || 1);
+      const rawStart = (item.startTime || fallbackSlot.startTime || '07:00').trim().replace('.', ':');
+      const rawEnd = (item.endTime || fallbackSlot.endTime || '07:40').trim().replace('.', ':');
       const itemStart = rawStart.length === 4 ? `0${rawStart}` : rawStart;
       const itemEnd = rawEnd.length === 4 ? `0${rawEnd}` : rawEnd;
 

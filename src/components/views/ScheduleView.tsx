@@ -18,19 +18,28 @@ import {
   CheckCircle2,
   BookOpen,
   User,
+  Coffee,
+  Shield,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { ScheduleItem } from '../../types';
-import { consolidateScheduleItems, ConsolidatedScheduleItem } from '../../utils/scheduleConsolidator';
 import {
   resolveTeacherProfile,
   getTeacherConsolidatedSchedules,
+  getTeacherPicketSchedules,
 } from '../../utils/teacherScheduleHelper';
+import {
+  getBellSlotsForDay,
+  getLessonSlotsForDay,
+  getLessonPeriodTime,
+  normalizePicketPeriodLabel,
+} from '../../utils/schoolBellSchedule';
 
 export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
     schedules,
+    picketSchedules,
     classes,
     teachers,
     subjects,
@@ -107,30 +116,17 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
 
   const days: ('Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat')[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'];
 
-  // Helper to reliably check Sesi Pagi (07:00 - 09:15)
-  // Ensures schedules starting at 07:00 or 07.00 with end time 09:15 or periods 1-3 are recognized
-  const isSesiPagi = (s: { period?: number; startTime?: string; endTime?: string }) => {
-    if (s.period === 1) return true;
-    const start = (s.startTime || '').trim().replace('.', ':');
-    if (start.startsWith('07:') || start.startsWith('07.')) return true;
-    const end = (s.endTime || '').trim().replace('.', ':');
-    if (end.startsWith('09:15') || end.startsWith('09.15') || end.startsWith('08:30')) return (s.period || 1) <= 3;
-    return (s.period || 1) >= 1 && (s.period || 1) <= 3;
-  };
+  const myPicketSchedules = useMemo(
+    () => getTeacherPicketSchedules(picketSchedules, currentUser, teachers),
+    [picketSchedules, currentUser, teachers]
+  );
 
-  // Helper to reliably check Sesi Siang (09:45 - 12:00)
-  const isSesiSiang = (s: { period?: number; startTime?: string; endTime?: string }) => {
-    if (s.period === 4) return true;
-    const start = (s.startTime || '').trim().replace('.', ':');
-    if (start.startsWith('09:45') || start.startsWith('09.') || start.startsWith('10:') || start.startsWith('11:')) return true;
-    return (s.period || 1) >= 4 && (s.period || 1) <= 6;
-  };
-
+  const initialBell = getLessonPeriodTime('Senin', 1);
   const [formData, setFormData] = useState({
     day: 'Senin' as 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat',
     period: 1,
-    startTime: '07:00',
-    endTime: '09:15',
+    startTime: initialBell.startTime,
+    endTime: initialBell.endTime,
     classId: '7A',
     teacherCode: 'G01',
     subjectCode: 'BIN',
@@ -140,13 +136,20 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
 
   const handleOpenAdd = () => {
     setConflictWarning(null);
+    const targetDay = (selectedDayFilter !== 'Semua' ? selectedDayFilter : 'Senin') as
+      | 'Senin'
+      | 'Selasa'
+      | 'Rabu'
+      | 'Kamis'
+      | 'Jumat';
+    const bell = getLessonPeriodTime(targetDay, 1);
     setFormData({
-      day: (selectedDayFilter !== 'Semua' ? selectedDayFilter : 'Senin') as any,
+      day: targetDay,
       period: 1,
-      startTime: '07:00',
-      endTime: '09:15',
-      classId: selectedClass,
-      teacherCode: teachers[1]?.teacherCode || 'G01',
+      startTime: bell.startTime,
+      endTime: bell.endTime,
+      classId: selectedClass || classes[0]?.classId || '7A',
+      teacherCode: teachers[0]?.teacherCode || 'G01',
       subjectCode: subjects[0]?.code || 'BIN',
       academicYear: settings.activeAcademicYear,
       semester: settings.activeSemester,
@@ -559,21 +562,23 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
             const daySchedules = effectiveSchedules
               .filter((s) => s.day === dayName)
               .sort((a, b) => a.period - b.period || a.classId.localeCompare(b.classId));
-
-            const sesiPagi = daySchedules.filter(isSesiPagi);
-            const sesiSiang = daySchedules.filter((s) => !isSesiPagi(s) && isSesiSiang(s));
-            const otherSesi = daySchedules.filter((s) => !isSesiPagi(s) && !isSesiSiang(s));
+            const dayBellSlots = getBellSlotsForDay(dayName);
+            const totalLessonSlots = dayName === 'Jumat' ? 7 : 9;
+            const totalBreakSlots = dayName === 'Jumat' ? 2 : 3;
 
             return (
               <div key={dayName} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
                 {/* Day Header Banner */}
-                <div className="bg-gradient-to-r from-slate-900 to-blue-950 px-5 py-3 text-white flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
+                <div className="bg-gradient-to-r from-slate-900 to-blue-950 px-5 py-3 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <CalendarDays className="w-4 h-4 text-blue-400" />
                     <h3 className="font-bold text-sm tracking-wide">
                       Hari {dayName}
                     </h3>
-                    <span className="text-xs bg-blue-500/20 text-blue-300 border border-blue-400/30 px-2 py-0.5 rounded-full font-mono">
+                    <span className="text-[11px] bg-blue-500/20 text-blue-200 border border-blue-400/30 px-2 py-0.5 rounded-full font-mono">
+                      {totalLessonSlots} JP + {totalBreakSlots} Istirahat
+                    </span>
+                    <span className="text-[11px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-2 py-0.5 rounded-full font-mono">
                       {daySchedules.length} Sesi Terjadwal
                     </span>
                   </div>
@@ -583,242 +588,287 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
                   </span>
                 </div>
 
-                <div className="p-4 space-y-5">
-                  {daySchedules.length === 0 ? (
-                    <div className="text-center py-8 text-slate-400 text-xs">
-                      {isTeacher
-                        ? `Tidak ada jadwal mengajar untuk Anda pada hari ${dayName}. Anda hanya dapat melihat jadwal mengajar pribadi.`
-                        : `Tidak ada jadwal pembelajaran pada hari ${dayName}.`}
-                    </div>
-                  ) : isTeacher ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                          <h4 className="text-xs font-bold text-slate-900">
-                            Jadwal KBM Mengajar Anda (Presensi Satu Kali Per Sesi)
-                          </h4>
-                        </div>
-                        <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
-                          {daySchedules.length} Sesi Terjadwal
-                        </span>
-                      </div>
+                <div className="p-4 space-y-3">
+                  {isTeacher ? (
+                    /* TEACHER FULL CHRONOLOGICAL TIMELINE (9 JP + 3 Istirahat Senin-Kamis; 7 JP + 2 Istirahat Jumat) */
+                    <div className="space-y-2">
+                      {dayBellSlots.map((slot) => {
+                        const picketShift = myPicketSchedules.find(
+                          (p) =>
+                            p.day === dayName &&
+                            normalizePicketPeriodLabel(p.period).toLowerCase() === slot.label.toLowerCase()
+                        );
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                        {daySchedules.map((item: any) => (
+                        if (slot.type === 'break') {
+                          return (
+                            <div
+                              key={slot.id}
+                              className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                                picketShift
+                                  ? 'bg-amber-100/80 border-amber-400 text-amber-950'
+                                  : 'bg-amber-50/70 border-amber-200 text-amber-900'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1.5 font-bold">
+                                  <Coffee className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>{slot.displayLabel}</span>
+                                </span>
+                                <span className="font-mono font-bold text-[11px] bg-white/80 border border-amber-300/80 px-2 py-0.5 rounded text-amber-900">
+                                  {slot.pukul} WIB
+                                </span>
+                                {slot.note && (
+                                  <span className="text-[11px] text-amber-800/90">· {slot.note}</span>
+                                )}
+                              </div>
+
+                              {picketShift && (
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-bold">
+                                    <Shield className="w-3 h-3" />
+                                    <span>Tugas Piket Anda</span>
+                                  </span>
+                                  {onNavigate && (
+                                    <button
+                                      onClick={() => {
+                                        try {
+                                          window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+                                        } catch {}
+                                        onNavigate('piket');
+                                      }}
+                                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      Isi Jurnal Piket
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        const matchedItem = daySchedules.find(
+                          (item: any) =>
+                            slot.periodNumber !== undefined &&
+                            (item.period === slot.periodNumber ||
+                              (Array.isArray(item.rawPeriods) && item.rawPeriods.includes(slot.periodNumber)))
+                        ) as any;
+
+                        if (matchedItem) {
+                          return (
+                            <div
+                              key={slot.id}
+                              className="p-3.5 bg-gradient-to-r from-white to-blue-50/40 border border-blue-200 hover:border-blue-400 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-24 sm:w-28 shrink-0 px-2.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-center">
+                                  <span className="block text-[11px] font-bold">{slot.displayLabel}</span>
+                                  <span className="block text-[10px] font-mono text-blue-700 mt-0.5">
+                                    {slot.pukul}
+                                  </span>
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] border ${getGradeBadgeColor(
+                                        matchedItem.classId
+                                      )}`}
+                                    >
+                                      Kelas {matchedItem.classId}
+                                    </span>
+                                    <span className="font-bold text-slate-900 text-sm">
+                                      {matchedItem.subjectName}
+                                    </span>
+                                    <span className="font-mono text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
+                                      {matchedItem.subjectCode}
+                                    </span>
+                                    {matchedItem.periodCount > 1 && (
+                                      <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                                        {matchedItem.periodDisplay}
+                                      </span>
+                                    )}
+                                    {picketShift && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                        <Shield className="w-3 h-3" />
+                                        <span>Piket</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 text-slate-600 text-[11px] mt-1">
+                                    <User className="w-3 h-3 text-slate-400 shrink-0" />
+                                    <span>{matchedItem.teacherName}</span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {onNavigate && (
+                                <button
+                                  onClick={() => {
+                                    try {
+                                      sessionStorage.setItem('SIMANTAP_targetScheduleId', matchedItem.id);
+                                    } catch {}
+                                    onNavigate('attendance');
+                                  }}
+                                  className="px-3.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Input Presensi</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        return (
                           <div
-                            key={item.id}
-                            className="p-3.5 bg-gradient-to-br from-white to-blue-50/40 border border-slate-200 hover:border-blue-400 rounded-xl text-xs flex flex-col justify-between transition-all group shadow-2xs space-y-3"
+                            key={slot.id}
+                            className={`px-3.5 py-2 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                              picketShift
+                                ? 'bg-amber-50/70 border-amber-300'
+                                : 'bg-slate-50/70 border-slate-200/80'
+                            }`}
                           >
-                            <div>
-                              <div className="flex items-center justify-between mb-1.5">
-                                <span className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] border ${getGradeBadgeColor(item.classId)}`}>
-                                  Kelas {item.classId}
-                                </span>
-                                <span className="font-mono text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
-                                  {item.subjectCode}
-                                </span>
-                              </div>
-                              <h5 className="font-bold text-slate-900 line-clamp-1 text-sm">
-                                {item.subjectName}
-                              </h5>
-                              <div className="flex items-center gap-1.5 text-slate-600 text-[11px] mt-1">
-                                <User className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="line-clamp-1">{item.teacherName}</span>
-                              </div>
-                            </div>
-
-                            <div className="p-2 bg-white rounded-lg border border-slate-200/80 space-y-1 text-[11px]">
-                              <div className="flex items-center justify-between text-slate-700">
-                                <span className="text-slate-500 font-medium">Jam Pelajaran:</span>
-                                <span className="font-bold font-mono text-blue-700">
-                                  {item.periodDisplay || `Jam Ke-${item.period}`}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between text-slate-700">
-                                <span className="text-slate-500 font-medium">Alokasi Waktu:</span>
-                                <span className="font-mono font-semibold text-emerald-700">
-                                  {item.timeDisplay || `${item.startTime} - ${item.endTime}`} WIB
-                                </span>
-                              </div>
-                            </div>
-
-                            {onNavigate && (
-                              <button
-                                onClick={() => onNavigate('attendance')}
-                                className="w-full py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className={`w-24 sm:w-28 shrink-0 px-2.5 py-1.5 rounded-lg text-center border ${
+                                  picketShift
+                                    ? 'bg-amber-100 border-amber-300 text-amber-950'
+                                    : 'bg-white border-slate-200 text-slate-600'
+                                }`}
                               >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Input Presensi Sesi Ini</span>
+                                <span className="block text-[11px] font-bold">{slot.displayLabel}</span>
+                                <span className="block text-[10px] font-mono opacity-80">{slot.pukul}</span>
+                              </div>
+                              {picketShift ? (
+                                <span className="inline-flex items-center gap-1.5 font-bold text-amber-950">
+                                  <Shield className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>Tugas Piket Guru (Di Luar Kelas)</span>
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 italic flex items-center gap-1.5">
+                                  <BookOpen className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                                  <span>Jam Kosong / Tidak Mengajar</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {picketShift && onNavigate && (
+                              <button
+                                onClick={() => {
+                                  try {
+                                    window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
+                                  } catch {}
+                                  onNavigate('piket');
+                                }}
+                                className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                              >
+                                Isi Jurnal Piket
                               </button>
                             )}
                           </div>
-                        ))}
-                      </div>
+                        );
+                      })}
+                    </div>
+                  ) : daySchedules.length === 0 ? (
+                    <div className="text-center py-8 text-slate-400 text-xs">
+                      Tidak ada jadwal pembelajaran pada hari {dayName}.
                     </div>
                   ) : (
-                    <>
-                      {/* Sesi Pagi */}
-                      <div>
-                        <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                            <h4 className="text-xs font-bold text-slate-900">
-                              Sesi Pagi: Jam Ke-1 s/d 3
-                            </h4>
-                            <span className="text-[11px] font-mono text-slate-500">
-                              (07:00 – 09:15 WIB)
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
-                            {sesiPagi.length} Kelas Berjalan
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                          {sesiPagi.map((item) => (
+                    /* ADMIN / KEPSEK CHRONOLOGICAL PER-PERIOD VIEW (9 JP + 3 Istirahat; Jumat 7 JP + 2 Istirahat) */
+                    <div className="space-y-4">
+                      {dayBellSlots.map((slot) => {
+                        if (slot.type === 'break') {
+                          return (
                             <div
-                              key={item.id}
-                              className="p-3 bg-slate-50 hover:bg-blue-50/50 border border-slate-200 hover:border-blue-300 rounded-lg text-xs flex flex-col justify-between transition-all group"
+                              key={slot.id}
+                              className="px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2"
                             >
-                              <div>
-                                <div className="flex items-center justify-between mb-1.5">
-                                  <span className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] border ${getGradeBadgeColor(item.classId)}`}>
-                                    Kelas {item.classId}
-                                  </span>
-                                  <span className="font-mono text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
-                                    {item.subjectCode}
-                                  </span>
-                                </div>
-                                <h5 className="font-bold text-slate-900 line-clamp-1">
-                                  {item.subjectName}
-                                </h5>
-                                <div className="flex items-center gap-1.5 text-slate-600 text-[11px] mt-1">
-                                  <User className="w-3 h-3 text-slate-400 shrink-0" />
-                                  <span className="line-clamp-1">{item.teacherName}</span>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-200/60 text-[10px] text-slate-500 font-mono">
-                                <span className="font-semibold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded flex items-center gap-1">
-                                  <Clock className="w-3 h-3 text-blue-600" />
-                                  {item.startTime} - {item.endTime}
-                                </span>
-                                <span>Kode: {item.teacherCode}</span>
-                                {isAdmin && (
-                                  <button
-                                    onClick={() => handleConfirmDeleteSingle(item)}
-                                    className="text-slate-400 hover:text-rose-600 p-1 transition-colors cursor-pointer rounded hover:bg-rose-50"
-                                    title="Hapus sesi ini"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              <span className="font-bold flex items-center gap-1.5">
+                                <Coffee className="w-3.5 h-3.5 text-amber-600" />
+                                <span>{slot.displayLabel}</span>
+                              </span>
+                              <span className="font-mono font-bold text-[11px]">
+                                {slot.pukul} WIB {slot.note ? `· ${slot.note}` : ''}
+                              </span>
                             </div>
-                          ))}
-                        </div>
-                      </div>
+                          );
+                        }
 
-                      {/* Sesi Siang */}
-                      <div>
-                        <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
-                            <h4 className="text-xs font-bold text-slate-900">
-                              Sesi Siang: Jam Ke-4 s/d 6
-                            </h4>
-                            <span className="text-[11px] font-mono text-slate-500">
-                              (09:45 – 12:00 WIB)
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                            {sesiSiang.length} Kelas Berjalan
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                          {sesiSiang.map((item) => (
-                            <div
-                              key={item.id}
-                              className="p-3 bg-slate-50 hover:bg-indigo-50/50 border border-slate-200 hover:border-indigo-300 rounded-lg text-xs flex flex-col justify-between transition-all group"
-                            >
-                              <div>
-                                <div className="flex items-center justify-between mb-1.5">
-                                  <span className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] border ${getGradeBadgeColor(item.classId)}`}>
-                                    Kelas {item.classId}
-                                  </span>
-                                  <span className="font-mono text-[10px] font-bold text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded">
-                                    {item.subjectCode}
-                                  </span>
-                                </div>
-                                <h5 className="font-bold text-slate-900 line-clamp-1">
-                                  {item.subjectName}
-                                </h5>
-                                <div className="flex items-center gap-1.5 text-slate-600 text-[11px] mt-1">
-                                  <User className="w-3 h-3 text-slate-400 shrink-0" />
-                                  <span className="line-clamp-1">{item.teacherName}</span>
-                                </div>
+                        const slotSchedules = daySchedules.filter((s) => s.period === slot.periodNumber);
+                        return (
+                          <div key={slot.id}>
+                            <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-100">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`w-2 h-2 rounded-full ${
+                                    slotSchedules.length > 0 ? 'bg-blue-600' : 'bg-slate-300'
+                                  }`}
+                                />
+                                <h4 className="text-xs font-bold text-slate-900">{slot.displayLabel}</h4>
+                                <span className="text-[11px] font-mono text-slate-500">({slot.pukul} WIB)</span>
                               </div>
-
-                              <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-200/60 text-[10px] text-slate-500 font-mono">
-                                <span className="font-semibold text-indigo-700 bg-indigo-100/80 px-1.5 py-0.5 rounded flex items-center gap-1">
-                                  <Clock className="w-3 h-3 text-indigo-600" />
-                                  {item.startTime} - {item.endTime}
-                                </span>
-                                <span>Kode: {item.teacherCode}</span>
-                                {isAdmin && (
-                                  <button
-                                    onClick={() => handleConfirmDeleteSingle(item)}
-                                    className="text-slate-400 hover:text-rose-600 p-1 transition-colors cursor-pointer rounded hover:bg-rose-50"
-                                    title="Hapus sesi ini"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
+                                {slotSchedules.length} Kelas
+                              </span>
                             </div>
-                          ))}
-                        </div>
-                      </div>
 
-                      {/* Sesi Lainnya jika ada */}
-                      {otherSesi.length > 0 && (
-                        <div>
-                          <div className="flex items-center gap-2 pb-2 mb-3 border-b border-slate-100">
-                            <span className="w-2.5 h-2.5 rounded-full bg-slate-600" />
-                            <h4 className="text-xs font-bold text-slate-900">
-                              Sesi Lainnya ({otherSesi.length})
-                            </h4>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                            {otherSesi.map((item) => (
-                              <div
-                                key={item.id}
-                                className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs flex flex-col justify-between"
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between mb-1">
-                                    <span className="font-mono font-bold text-blue-700">Kelas {item.classId}</span>
-                                    <span className="text-[10px] text-slate-500">Jam Ke-{item.period}</span>
+                            {slotSchedules.length === 0 ? (
+                              <p className="text-[11px] text-slate-400 italic pl-4 py-1">
+                                Belum ada kelas terjadwal pada {slot.displayLabel}.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                                {slotSchedules.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className="p-3 bg-slate-50 hover:bg-blue-50/50 border border-slate-200 hover:border-blue-300 rounded-lg text-xs flex flex-col justify-between transition-all group"
+                                  >
+                                    <div>
+                                      <div className="flex items-center justify-between mb-1.5">
+                                        <span
+                                          className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] border ${getGradeBadgeColor(
+                                            item.classId
+                                          )}`}
+                                        >
+                                          Kelas {item.classId}
+                                        </span>
+                                        <span className="font-mono text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
+                                          {item.subjectCode}
+                                        </span>
+                                      </div>
+                                      <h5 className="font-bold text-slate-900 line-clamp-1">
+                                        {item.subjectName}
+                                      </h5>
+                                      <div className="flex items-center gap-1.5 text-slate-600 text-[11px] mt-1">
+                                        <User className="w-3 h-3 text-slate-400 shrink-0" />
+                                        <span className="line-clamp-1">{item.teacherName}</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-200/60 text-[10px] text-slate-500 font-mono">
+                                      <span className="font-semibold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded flex items-center gap-1">
+                                        <Clock className="w-3 h-3 text-blue-600" />
+                                        {item.startTime} - {item.endTime}
+                                      </span>
+                                      <span>Kode: {item.teacherCode}</span>
+                                      {isAdmin && (
+                                        <button
+                                          onClick={() => handleConfirmDeleteSingle(item)}
+                                          className="text-slate-400 hover:text-rose-600 p-1 transition-colors cursor-pointer rounded hover:bg-rose-50"
+                                          title="Hapus sesi ini"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
-                                  <span className="font-semibold block">{item.subjectName}</span>
-                                  <span className="text-[11px] text-slate-500">{item.teacherName}</span>
-                                </div>
-                                {isAdmin && (
-                                  <button
-                                    onClick={() => handleConfirmDeleteSingle(item)}
-                                    className="self-end mt-2 text-slate-400 hover:text-rose-600 p-1"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
+                                ))}
                               </div>
-                            ))}
+                            )}
                           </div>
-                        </div>
-                      )}
-                    </>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               </div>
@@ -827,189 +877,198 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
         </div>
       )}
 
-      {/* VIEW 2: Matriks Mingguan per Rombel */}
+      {/* VIEW 2: Matriks Mingguan per Rombel (Full 9 JP + 3 Istirahat Senin-Kamis; 7 JP + 2 Istirahat Jumat) */}
       {viewMode === 'matrix' && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
           {/* Mobile Vertical Day-by-Day Matrix (Zero horizontal scroll) */}
           <div className="block md:hidden space-y-3">
             {days.map((day) => {
-              const pagiItem = filteredClassSchedules.find((s) => s.day === day && isSesiPagi(s));
-              const siangItem = filteredClassSchedules.find((s) => s.day === day && isSesiSiang(s));
+              const slots = getBellSlotsForDay(day);
               return (
                 <div key={day} className="border border-slate-200 rounded-xl overflow-hidden text-xs">
-                  <div className="bg-slate-100 px-3 py-2 font-bold text-slate-800">{day}</div>
+                  <div className="bg-slate-900 text-white px-3 py-2 font-bold flex items-center justify-between">
+                    <span>{day}</span>
+                    <span className="text-[10px] font-mono text-slate-300">
+                      {day === 'Jumat' ? '7 JP + 2 Istirahat' : '9 JP + 3 Istirahat'}
+                    </span>
+                  </div>
                   <div className="divide-y divide-slate-100">
-                    <div className="p-3 flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-bold text-blue-700 uppercase">Sesi Pagi (07:00 - 09:15 · Jam 1-3)</span>
-                        {pagiItem ? (
-                          <>
-                            <p className="font-bold text-slate-900 mt-0.5">{pagiItem.subjectName} ({pagiItem.subjectCode})</p>
-                            <p className="text-[11px] text-slate-600">{pagiItem.teacherName} · {pagiItem.teacherCode}</p>
-                          </>
-                        ) : (
-                          <p className="text-slate-400 italic mt-0.5">Kosong</p>
-                        )}
-                      </div>
-                      {pagiItem && isAdmin && (
-                        <button
-                          onClick={() => handleConfirmDeleteSingle(pagiItem)}
-                          className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
-                          title="Hapus sesi ini"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    <div className="p-3 flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-bold text-indigo-700 uppercase">Sesi Siang (09:45 - 12:00 · Jam 4-6)</span>
-                        {siangItem ? (
-                          <>
-                            <p className="font-bold text-slate-900 mt-0.5">{siangItem.subjectName} ({siangItem.subjectCode})</p>
-                            <p className="text-[11px] text-slate-600">{siangItem.teacherName} · {siangItem.teacherCode}</p>
-                          </>
-                        ) : (
-                          <p className="text-slate-400 italic mt-0.5">Kosong</p>
-                        )}
-                      </div>
-                      {siangItem && isAdmin && (
-                        <button
-                          onClick={() => handleConfirmDeleteSingle(siangItem)}
-                          className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
-                          title="Hapus sesi ini"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                    {slots.map((slot) => {
+                      if (slot.type === 'break') {
+                        return (
+                          <div
+                            key={slot.id}
+                            className="px-3 py-2 bg-amber-50 text-amber-900 flex items-center justify-between text-[11px] font-semibold"
+                          >
+                            <span>☕ {slot.displayLabel}</span>
+                            <span className="font-mono">{slot.pukul}</span>
+                          </div>
+                        );
+                      }
+                      const item = filteredClassSchedules.find(
+                        (s) => s.day === day && s.period === slot.periodNumber
+                      );
+                      return (
+                        <div key={slot.id} className="p-3 flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-bold text-blue-700 font-mono">
+                              {slot.displayLabel} · {slot.pukul}
+                            </span>
+                            {item ? (
+                              <>
+                                <p className="font-bold text-slate-900 mt-0.5">
+                                  {item.subjectName} ({item.subjectCode})
+                                </p>
+                                <p className="text-[11px] text-slate-600">
+                                  {item.teacherName} · {item.teacherCode}
+                                </p>
+                              </>
+                            ) : (
+                              <p className="text-slate-400 italic mt-0.5">Kosong</p>
+                            )}
+                          </div>
+                          {item && isAdmin && (
+                            <button
+                              onClick={() => handleConfirmDeleteSingle(item)}
+                              className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
+                              title="Hapus sesi ini"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Desktop 6-Column Matrix */}
+          {/* Desktop 6-Column Matrix (All 9 JP + 3 Istirahat) */}
           <div className="hidden md:block overflow-x-auto">
-          <div className="min-w-[700px] grid grid-cols-6 gap-2">
-            {/* Headers: Jam & Days */}
-            <div className="text-center font-bold text-xs text-slate-500 py-2 bg-slate-50 rounded">
-              Jam Sesi
-            </div>
-            {days.map((day) => (
-              <div
-                key={day}
-                className="text-center font-bold text-xs text-slate-800 py-2 bg-slate-100/70 rounded"
-              >
-                {day}
+            <div className="min-w-[820px] grid grid-cols-6 gap-2">
+              <div className="text-center font-bold text-xs text-slate-500 py-2 bg-slate-50 rounded">
+                Jam Pelajaran
               </div>
-            ))}
-
-            {/* Row 1: Session 1 (Jam 1 - 3, 07:00 - 09:15) */}
-            <div className="p-3 bg-slate-50 rounded flex flex-col justify-center items-center text-center border border-slate-100">
-              <span className="text-xs font-bold text-slate-800">Sesi Pagi</span>
-              <span className="text-[10px] text-slate-500 font-mono mt-0.5">07:00 - 09:15</span>
-              <span className="text-[9px] text-blue-600 font-semibold mt-1">Jam ke 1-3</span>
-            </div>
-
-            {days.map((day) => {
-              const item = filteredClassSchedules.find((s) => s.day === day && isSesiPagi(s));
-              return (
+              {days.map((day) => (
                 <div
-                  key={`${day}-1`}
-                  className={`p-3 rounded-lg border text-xs flex flex-col justify-between transition-all ${
-                    item
-                      ? 'bg-blue-50/50 border-blue-200 hover:border-blue-300'
-                      : 'bg-slate-50/40 border-dashed border-slate-200'
-                  }`}
+                  key={day}
+                  className="text-center font-bold text-xs text-slate-800 py-2 bg-slate-100/70 rounded"
                 >
-                  {item ? (
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-blue-900">{item.subjectName}</span>
-                        <span className="text-[10px] font-mono text-blue-700 bg-blue-100 px-1 rounded">
-                          {item.subjectCode}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-1 line-clamp-1">
-                        {item.teacherName}
-                      </p>
-                      <span className="text-[10px] text-slate-400 font-mono block mt-1">
-                        Kode: {item.teacherCode}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="text-center text-slate-300 py-4">Kosong</div>
-                  )}
-
-                  {item && isAdmin && (
-                    <button
-                      onClick={() => handleConfirmDeleteSingle(item)}
-                      className="self-end mt-2 text-slate-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
-                      title="Hapus sesi ini"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  {day}
+                  <span className="block text-[10px] font-normal text-slate-500 font-mono">
+                    {day === 'Jumat' ? '7 JP (07.00–14.50)' : '9 JP (07.00–14.45)'}
+                  </span>
                 </div>
-              );
-            })}
+              ))}
 
-            {/* Break indicator */}
-            <div className="col-span-6 py-1.5 text-center bg-slate-100/60 rounded text-[11px] font-medium text-slate-500">
-              ☕ Istirahat Pertama (09:15 - 09:45)
-            </div>
-
-            {/* Row 2: Session 2 (Jam 4 - 6, 09:45 - 12:00) */}
-            <div className="p-3 bg-slate-50 rounded flex flex-col justify-center items-center text-center border border-slate-100">
-              <span className="text-xs font-bold text-slate-800">Sesi Siang</span>
-              <span className="text-[10px] text-slate-500 font-mono mt-0.5">09:45 - 12:00</span>
-              <span className="text-[9px] text-indigo-600 font-semibold mt-1">Jam ke 4-6</span>
-            </div>
-
-            {days.map((day) => {
-              const item = filteredClassSchedules.find((s) => s.day === day && isSesiSiang(s));
-              return (
-                <div
-                  key={`${day}-4`}
-                  className={`p-3 rounded-lg border text-xs flex flex-col justify-between transition-all ${
-                    item
-                      ? 'bg-indigo-50/50 border-indigo-200 hover:border-indigo-300'
-                      : 'bg-slate-50/40 border-dashed border-slate-200'
-                  }`}
-                >
-                  {item ? (
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-indigo-900">{item.subjectName}</span>
-                        <span className="text-[10px] font-mono text-indigo-700 bg-indigo-100 px-1 rounded">
-                          {item.subjectCode}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-1 line-clamp-1">
-                        {item.teacherName}
-                      </p>
-                      <span className="text-[10px] text-slate-400 font-mono block mt-1">
-                        Kode: {item.teacherCode}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="text-center text-slate-300 py-4">Kosong</div>
-                  )}
-
-                  {item && isAdmin && (
-                    <button
-                      onClick={() => handleConfirmDeleteSingle(item)}
-                      className="self-end mt-2 text-slate-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
-                      title="Hapus sesi ini"
+              {getBellSlotsForDay('Senin').map((seninSlot) => {
+                if (seninSlot.type === 'break') {
+                  const jumatBreak =
+                    seninSlot.label === 'Istirahat 1'
+                      ? 'Jumat: 08.50-09.05'
+                      : seninSlot.label === 'Istirahat 2'
+                      ? 'Jumat: Istirahat 2 / Sholat Jumat 10.25-13.30'
+                      : 'Senin–Kamis: 12.25-13.25';
+                  return (
+                    <div
+                      key={seninSlot.id}
+                      className="col-span-6 py-1.5 px-3 text-center bg-amber-50 border border-amber-200/80 rounded text-[11px] font-semibold text-amber-900 flex flex-wrap items-center justify-center gap-2"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                      <span>☕ {seninSlot.displayLabel}</span>
+                      <span className="font-mono">({seninSlot.pukul})</span>
+                      {seninSlot.note && <span className="text-amber-800">· {seninSlot.note}</span>}
+                      <span className="text-[10px] text-amber-700 font-mono">[{jumatBreak}]</span>
+                    </div>
+                  );
+                }
+
+                const periodNum = seninSlot.periodNumber!;
+                const selKamSlot = getBellSlotsForDay('Selasa').find((s) => s.periodNumber === periodNum);
+                const jumatSlot = getBellSlotsForDay('Jumat').find((s) => s.periodNumber === periodNum);
+
+                return (
+                  <React.Fragment key={seninSlot.id}>
+                    <div className="p-2.5 bg-slate-50 rounded flex flex-col justify-center items-center text-center border border-slate-100">
+                      <span className="text-xs font-bold text-slate-800">{seninSlot.displayLabel}</span>
+                      <span className="text-[10px] text-slate-500 font-mono mt-0.5">
+                        Sen: {seninSlot.pukul}
+                      </span>
+                      {selKamSlot && selKamSlot.pukul !== seninSlot.pukul && (
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          Sel–Kam: {selKamSlot.pukul}
+                        </span>
+                      )}
+                      {jumatSlot ? (
+                        <span className="text-[10px] text-blue-700 font-mono">
+                          Jum: {jumatSlot.pukul}
+                        </span>
+                      ) : (
+                        <span className="text-[9px] text-slate-400 italic">Jumat s/d Jam 7</span>
+                      )}
+                    </div>
+
+                    {days.map((day) => {
+                      const isDisabledFriday = day === 'Jumat' && periodNum > 7;
+                      if (isDisabledFriday) {
+                        return (
+                          <div
+                            key={`${day}-${periodNum}`}
+                            className="p-2.5 rounded-lg border border-dashed border-slate-200 bg-slate-100/60 flex items-center justify-center text-[10px] text-slate-400 italic text-center"
+                          >
+                            Jumat 7 JP (Selesai 14.50)
+                          </div>
+                        );
+                      }
+
+                      const item = filteredClassSchedules.find(
+                        (s) => s.day === day && s.period === periodNum
+                      );
+                      return (
+                        <div
+                          key={`${day}-${periodNum}`}
+                          className={`p-2.5 rounded-lg border text-xs flex flex-col justify-between transition-all ${
+                            item
+                              ? 'bg-blue-50/50 border-blue-200 hover:border-blue-300'
+                              : 'bg-slate-50/40 border-dashed border-slate-200'
+                          }`}
+                        >
+                          {item ? (
+                            <div>
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-bold text-blue-900 line-clamp-1">{item.subjectName}</span>
+                                <span className="text-[10px] font-mono text-blue-700 bg-blue-100 px-1 rounded shrink-0">
+                                  {item.subjectCode}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-1">
+                                {item.teacherName}
+                              </p>
+                              <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                                {item.teacherCode}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="text-center text-slate-300 py-3 text-[11px]">Kosong</div>
+                          )}
+
+                          {item && isAdmin && (
+                            <button
+                              onClick={() => handleConfirmDeleteSingle(item)}
+                              className="self-end mt-1 text-slate-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
+                              title="Hapus sesi ini"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1180,7 +1239,19 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
                   <label className="block font-semibold text-slate-700 mb-1">Hari</label>
                   <select
                     value={formData.day}
-                    onChange={(e) => setFormData({ ...formData, day: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextDay = e.target.value as 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat';
+                      const maxP = nextDay === 'Jumat' ? 7 : 9;
+                      const nextPeriod = Math.min(formData.period, maxP);
+                      const bell = getLessonPeriodTime(nextDay, nextPeriod);
+                      setFormData({
+                        ...formData,
+                        day: nextDay,
+                        period: nextPeriod,
+                        startTime: bell.startTime,
+                        endTime: bell.endTime,
+                      });
+                    }}
                     className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-900"
                   >
                     {days.map((d) => (
@@ -1199,21 +1270,21 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
                     value={formData.period}
                     onChange={(e) => {
                       const p = Number(e.target.value);
-                      let start = formData.startTime;
-                      let end = formData.endTime;
-                      if (p === 1) {
-                        start = '07:00';
-                        end = '09:15';
-                      } else if (p === 4) {
-                        start = '09:45';
-                        end = '12:00';
-                      }
-                      setFormData({ ...formData, period: p, startTime: start, endTime: end });
+                      const bell = getLessonPeriodTime(formData.day, p);
+                      setFormData({
+                        ...formData,
+                        period: p,
+                        startTime: bell.startTime,
+                        endTime: bell.endTime,
+                      });
                     }}
                     className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono font-bold text-slate-900"
                   >
-                    <option value={1}>Jam Ke-1 s/d 3 (Sesi Pagi, 07:00 - 09:15)</option>
-                    <option value={4}>Jam Ke-4 s/d 6 (Sesi Siang, 09:45 - 12:00)</option>
+                    {getLessonSlotsForDay(formData.day).map((slot) => (
+                      <option key={slot.id} value={slot.periodNumber}>
+                        {slot.displayLabel} ({slot.pukul})
+                      </option>
+                    ))}
                   </select>
                 </div>
 

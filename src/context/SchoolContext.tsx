@@ -2245,7 +2245,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           newEntry.category === 'izin_siswa'
             ? `Laporan Piket (${newEntry.leaveType || 'Izin Keluar/Pulang'}): ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`
             : `Laporan Kejadian Piket: ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`,
-        message: `${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime} (Piket Jam Ke-${newEntry.picketPeriod}) · Guru Piket: ${newEntry.teacherName}. Alasan/Keterangan: ${newEntry.leaveReason || newEntry.description}.${
+        message: `${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime} (Piket ${
+          newEntry.picketPeriod.toLowerCase().startsWith('istirahat')
+            ? newEntry.picketPeriod
+            : `Jam Ke-${newEntry.picketPeriod}`
+        }) · Guru Piket: ${newEntry.teacherName}. Alasan/Keterangan: ${newEntry.leaveReason || newEntry.description}.${
           walasName ? ` Diteruskan ke Wali Kelas ${walasName}.` : ''
         }`,
         type: newEntry.category === 'izin_siswa' ? 'warning' : 'info',

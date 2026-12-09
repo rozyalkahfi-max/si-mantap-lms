@@ -105,8 +105,8 @@ export interface ViolationRule {
 export interface ScheduleItem {
   id: string;
   day: 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat' | 'Sabtu';
-  period: number; // Jam ke 1 - 8
-  startTime: string; // e.g. "07:30"
+  period: number; // Jam ke 1 - 9 (Senin-Kamis), 1 - 7 (Jumat)
+  startTime: string; // e.g. "07:00"
   endTime: string; // e.g. "08:50"
   classId: string; // e.g. "7A"
   teacherCode: string; // e.g. "G01"
@@ -126,7 +126,8 @@ export interface PicketScheduleItem {
   teacherUsername?: string;
   teacherName: string; // Kolom Excel: Nama
   day: PicketDay; // Kolom Excel: Hari
-  period: string; // Kolom Excel: Jam Ke (e.g. "1-4", "1", "5-8")
+  period: string; // Kolom Excel: Jam Ke (e.g. "1", "2", "Istirahat 1", "4", ..., "9")
+  timeRange?: string; // Kolom Excel: Pukul (e.g. "07.00-07.40", "09.15-09.30")
   academicYear?: string;
   semester?: 'Ganjil' | 'Genap';
 }

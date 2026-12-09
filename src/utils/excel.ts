@@ -13,6 +13,15 @@ import {
 } from '../types';
 import { CLASS_IDS } from './storage';
 import { normalizePersonName } from './teacherScheduleHelper';
+import {
+  getBellSlotsForDay,
+  getBellSlotByLabel,
+  getLessonPeriodTime,
+  normalizePicketPeriodLabel,
+  formatJamKeDisplay,
+  getSlotSortOrder,
+  formatDotTime,
+} from './schoolBellSchedule';
 
 /**
  * Downloads a worksheet as a real .xlsx file
@@ -681,9 +690,10 @@ export function validateScheduleImport(
       return clean;
     };
 
-    // Parse start & end time from Pukul (support "-", "–", "—", "hingga", "s/d", "s.d.", "sampai", "to")
-    let startTime = jamKeRaw >= 4 ? '09:45' : '07:00';
-    let endTime = jamKeRaw >= 4 ? '12:00' : '09:15';
+    // Parse start & end time from Pukul (fallback to exact day-specific school bell schedule)
+    const defaultBell = getLessonPeriodTime(hari, jamKeRaw || 1);
+    let startTime = defaultBell.startTime;
+    let endTime = defaultBell.endTime;
 
     if (pukulField) {
       const delimiterRegex = /[-–—]|hingga|s\/d|s\.d\.|s\.d|sampai|to/i;
@@ -702,11 +712,14 @@ export function validateScheduleImport(
       if (normEnd) endTime = normEnd;
     }
 
-    // Auto-detect period if user specified 07:00/07.00 start time
-    if (startTime.startsWith('07:') || startTime.startsWith('07.')) {
-      if (!digitMatch || jamKeRaw < 1 || jamKeRaw > 3) jamKeRaw = 1;
-    } else if (startTime.startsWith('09:45') || startTime.startsWith('09.') || startTime.startsWith('10:')) {
-      if (!digitMatch || jamKeRaw < 4 || jamKeRaw > 6) jamKeRaw = 4;
+    // Only auto-detect period from startTime if Jam Ke column was completely blank
+    if (!digitMatch && startTime) {
+      const matchedSlot = getBellSlotsForDay(hari).find(
+        (slot) => slot.type === 'lesson' && slot.startTime === startTime
+      );
+      if (matchedSlot?.periodNumber) {
+        jamKeRaw = matchedSlot.periodNumber;
+      }
     }
 
     const errors: string[] = [];
@@ -722,8 +735,11 @@ export function validateScheduleImport(
       errors.push(`Hari '${hari}' tidak valid. Pilihan: ${validDays.join(', ')}`);
     }
 
-    if (!jamKeRaw || jamKeRaw < 1 || jamKeRaw > 8) {
-      errors.push(`Jam Ke- harus bernilai antara 1 sampai 8 (ditemukan: ${jamKeRaw})`);
+    const maxPeriodForDay = hari === 'Jumat' ? 7 : 9;
+    if (!jamKeRaw || jamKeRaw < 1 || jamKeRaw > maxPeriodForDay) {
+      errors.push(
+        `Jam Ke- hari ${hari || 'ini'} harus bernilai antara 1 sampai ${maxPeriodForDay} (ditemukan: ${jamKeRaw})`
+      );
     }
 
     // Resolve teacher safely: exact normalized name match first so shifted codes never bind wrong teacher
@@ -1242,52 +1258,82 @@ export interface PicketImportValidatedRow {
   teacherName: string;
   day: PicketDay;
   period: string;
+  timeRange: string;
   matchedMaster: boolean;
 }
 
 const VALID_PICKET_DAYS: PicketDay[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
 /**
- * Downloads Template_Jadwal_Piket_Guru.xlsx with exact column order:
- * Nama | Hari | Jam Ke
+ * Downloads Template_Jadwal_Piket_Guru.xlsx with exact 4-column format:
+ * Nama | Hari | Jam Ke | Pukul
+ * Uses single slots (1, 2, 3, Istirahat 1, 4, ..., 9 for Senin-Kamis; 1..7 + Istirahat 1-2 for Jumat).
  */
 export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
-  const headers = ['Nama', 'Hari', 'Jam Ke'];
+  const headers = ['Nama', 'Hari', 'Jam Ke', 'Pukul'];
   const sampleNames =
     sampleTeachers.length >= 3
-      ? sampleTeachers.slice(0, 6).map((t) => t.name)
-      : [
-          'Dra. Siti Rahmawati, M.Pd',
-          'Budi Hermawan, S.Pd',
-          'Nurul Faizah, S.Pd',
-          'Ahmad Fauzi, S.Pd',
-          'Dewi Lestari, S.Pd',
-          'Hendro Wibowo, S.Pd',
-        ];
+      ? sampleTeachers.slice(0, 12).map((t) => t.name)
+      : ['TRI', 'DWI', 'SRI', 'TIO', 'TUI', 'BUDI', 'SITI', 'NURUL', 'AHMAD', 'DEWI', 'HENDRO', 'RINA'];
 
-  const sampleData = [
-    [sampleNames[0], 'Senin', '1-4'],
-    [sampleNames[1] || sampleNames[0], 'Senin', '5-8'],
-    [sampleNames[2] || sampleNames[0], 'Selasa', '1-4'],
-    [sampleNames[3] || sampleNames[0], 'Rabu', '1-4'],
-    [sampleNames[4] || sampleNames[0], 'Kamis', '1-4'],
-    [sampleNames[5] || sampleNames[0], 'Jumat', '1-6'],
+  const pickName = (idx: number) => sampleNames[idx % sampleNames.length];
+
+  const seninRows = getBellSlotsForDay('Senin').map((slot, i) => [
+    pickName(i),
+    'Senin',
+    slot.label,
+    slot.pukul,
+  ]);
+  const selasaRows = getBellSlotsForDay('Selasa')
+    .slice(0, 5)
+    .map((slot, i) => [pickName(i), 'Selasa', slot.label, slot.pukul]);
+  const jumatRows = getBellSlotsForDay('Jumat').map((slot, i) => [
+    pickName(i),
+    'Jumat',
+    slot.label,
+    slot.pukul,
+  ]);
+
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...seninRows, ...selasaRows, ...jumatRows]);
+  ws['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 14 }, { wch: 16 }];
+
+  // Sheet 2: Referensi Jam Pelajaran & Istirahat Sekolah
+  const refHeaders = ['Hari', 'Jam Ke', 'Pukul', 'Keterangan'];
+  const refRows: string[][] = [
+    ...getBellSlotsForDay('Senin').map((s) => [
+      'Senin',
+      s.label,
+      s.pukul,
+      s.type === 'break' ? s.note || 'Istirahat' : 'Jam Pelajaran',
+    ]),
+    ...getBellSlotsForDay('Selasa').map((s) => [
+      'Selasa - Kamis',
+      s.label,
+      s.pukul,
+      s.type === 'break' ? s.note || 'Istirahat' : 'Jam Pelajaran',
+    ]),
+    ...getBellSlotsForDay('Jumat').map((s) => [
+      'Jumat',
+      s.label,
+      s.pukul,
+      s.type === 'break' ? s.note || 'Istirahat' : 'Jam Pelajaran',
+    ]),
   ];
-
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleData]);
-  ws['!cols'] = [{ wch: 34 }, { wch: 14 }, { wch: 14 }];
+  const wsRef = XLSX.utils.aoa_to_sheet([refHeaders, ...refRows]);
+  wsRef['!cols'] = [{ wch: 16 }, { wch: 14 }, { wch: 16 }, { wch: 28 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Jadwal Piket Guru');
+  XLSX.utils.book_append_sheet(wb, wsRef, 'Referensi Jam Sekolah');
   downloadWorkbook(wb, 'Template_Jadwal_Piket_Guru.xlsx');
 }
 
 /**
- * Exports current Master Jadwal Piket Guru to Excel with exact column order:
- * Nama | Hari | Jam Ke
+ * Exports current Master Jadwal Piket Guru to Excel with exact 4-column format:
+ * Nama | Hari | Jam Ke | Pukul
  */
 export function exportPicketScheduleMaster(picketSchedules: PicketScheduleItem[]) {
-  const headers = ['Nama', 'Hari', 'Jam Ke'];
+  const headers = ['Nama', 'Hari', 'Jam Ke', 'Pukul'];
   const dayOrder: Record<string, number> = {
     Senin: 1,
     Selasa: 2,
@@ -1299,12 +1345,17 @@ export function exportPicketScheduleMaster(picketSchedules: PicketScheduleItem[]
   const sorted = [...picketSchedules].sort((a, b) => {
     const dDiff = (dayOrder[a.day] || 99) - (dayOrder[b.day] || 99);
     if (dDiff !== 0) return dDiff;
-    return a.period.localeCompare(b.period, undefined, { numeric: true });
+    return getSlotSortOrder(a.day, a.period) - getSlotSortOrder(b.day, b.period);
   });
 
-  const rows = sorted.map((p) => [p.teacherName, p.day, p.period]);
+  const rows = sorted.map((p) => [
+    p.teacherName,
+    p.day,
+    p.period,
+    p.timeRange || getBellSlotByLabel(p.day, p.period)?.pukul || '',
+  ]);
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  ws['!cols'] = [{ wch: 34 }, { wch: 14 }, { wch: 14 }];
+  ws['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 14 }, { wch: 16 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Master Jadwal Piket');
@@ -1313,7 +1364,9 @@ export function exportPicketScheduleMaster(picketSchedules: PicketScheduleItem[]
 
 /**
  * Validates Excel rows for Jadwal Piket Guru import.
- * Expected columns (in order): Nama | Hari | Jam Ke
+ * Expected 4 columns (in order): Nama | Hari | Jam Ke | Pukul
+ * - Supports blank Hari carry-over from previous valid row (e.g. merged Excel day blocks).
+ * - Automatically fills Pukul from school bell schedule when left empty.
  */
 export function validatePicketScheduleImport(
   rawRows: Record<string, any>[],
@@ -1324,6 +1377,7 @@ export function validatePicketScheduleImport(
   let validCount = 0;
   let invalidCount = 0;
   let dupCount = 0;
+  let lastValidDay: PicketDay | '' = '';
 
   rawRows.forEach((row, idx) => {
     const rowNum = idx + 2;
@@ -1340,6 +1394,10 @@ export function validatePicketScheduleImport(
       findFieldValue(row, ['jam ke', 'jam_ke', 'jam ke-', 'jam', 'jp', 'sesi', 'shift']) ?? ''
     ).trim();
 
+    const rawPukul = String(
+      findFieldValue(row, ['pukul', 'waktu', 'jam pukul', 'jam_pukul', 'time', 'jam waktu', 'rentang waktu']) || ''
+    ).trim();
+
     const errors: string[] = [];
     let isDuplicate = false;
 
@@ -1347,7 +1405,7 @@ export function validatePicketScheduleImport(
       errors.push('Kolom Nama wajib diisi');
     }
 
-    // Normalize Hari
+    // Normalize Hari (supports carry-over if blank cell under previous day row)
     const hariLower = rawHari.toLowerCase().replace(/[^a-z]/g, '');
     let normalizedDay: PicketDay = 'Senin';
     const dayLookup: Record<string, PicketDay> = {
@@ -1360,22 +1418,40 @@ export function validatePicketScheduleImport(
       sabtu: 'Sabtu',
     };
     if (!rawHari) {
-      errors.push('Kolom Hari wajib diisi (Senin–Sabtu)');
+      if (lastValidDay) {
+        normalizedDay = lastValidDay;
+      } else {
+        errors.push('Kolom Hari wajib diisi (Senin–Jumat)');
+      }
     } else if (dayLookup[hariLower]) {
       normalizedDay = dayLookup[hariLower];
+      lastValidDay = normalizedDay;
     } else {
       const partial = VALID_PICKET_DAYS.find((d) => d.toLowerCase().startsWith(hariLower.slice(0, 3)));
       if (partial) {
         normalizedDay = partial;
+        lastValidDay = normalizedDay;
       } else {
-        errors.push(`Hari '${rawHari}' tidak valid (gunakan Senin, Selasa, Rabu, Kamis, Jumat, atau Sabtu)`);
+        errors.push(`Hari '${rawHari}' tidak valid (gunakan Senin, Selasa, Rabu, Kamis, atau Jumat)`);
       }
     }
 
-    // Clean Jam Ke
-    const cleanedPeriod = rawJamKe.replace(/^jam\s*ke[-\s]*/i, '').trim();
+    // Clean & normalize Jam Ke (supports '1'..'9', 'Istirahat 1', 'Istirahat 2', 'Istirahat 3')
+    const cleanedPeriod = normalizePicketPeriodLabel(rawJamKe);
     if (!cleanedPeriod) {
-      errors.push('Kolom Jam Ke wajib diisi (contoh: 1-4, 5-8, atau 1)');
+      errors.push('Kolom Jam Ke wajib diisi (contoh: 1, 2, 3, Istirahat 1, 4, dst.)');
+    }
+
+    // Normalize Pukul or auto-fill from exact school bell schedule
+    const matchedBell = cleanedPeriod ? getBellSlotByLabel(normalizedDay, cleanedPeriod) : undefined;
+    let resolvedTimeRange = '';
+    if (rawPukul) {
+      resolvedTimeRange = formatDotTime(rawPukul)
+        .replace(/\s*[-–—]\s*/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim();
+    } else if (matchedBell) {
+      resolvedTimeRange = matchedBell.pukul;
     }
 
     // Match against Master Teachers (normalized person name FIRST)
@@ -1397,7 +1473,9 @@ export function validatePicketScheduleImport(
     const dedupKey = `${normalizePersonName(finalTeacherName) || finalTeacherName.toLowerCase()}_${normalizedDay}_${cleanedPeriod.toLowerCase()}`;
     if (finalTeacherName && cleanedPeriod && errors.length === 0) {
       if (seenKeys.has(dedupKey)) {
-        errors.push(`Jadwal piket duplikat dalam file (${finalTeacherName}, ${normalizedDay} Jam Ke-${cleanedPeriod})`);
+        errors.push(
+          `Jadwal piket duplikat dalam file (${finalTeacherName}, ${normalizedDay} ${formatJamKeDisplay(cleanedPeriod)})`
+        );
         isDuplicate = true;
       } else {
         seenKeys.add(dedupKey);
@@ -1418,6 +1496,7 @@ export function validatePicketScheduleImport(
         teacherName: finalTeacherName,
         day: normalizedDay,
         period: cleanedPeriod,
+        timeRange: resolvedTimeRange,
         matchedMaster: Boolean(matchedTeacher),
       },
       isValid,

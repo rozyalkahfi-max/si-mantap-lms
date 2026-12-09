@@ -23,6 +23,7 @@ import { isTeacherBK } from '../../utils/storage';
 import { StatCard } from '../common/StatCard';
 import { DonutChart } from '../common/InteractiveCharts';
 import { getTeacherPicketSchedules, getIndonesianDayName } from '../../utils/teacherScheduleHelper';
+import { formatJamKeDisplay, getBellSlotByLabel } from '../../utils/schoolBellSchedule';
 
 export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
@@ -163,7 +164,12 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
               <h4 className="font-bold text-amber-950">Jadwal Piket Guru Saya</h4>
               <p className="text-amber-800 mt-0.5">
                 {myPicketSchedules
-                  .map((p) => `${p.day} (Jam Ke-${p.period})${p.day === todayDayName ? ' — Hari Ini' : ''}`)
+                  .map((p) => {
+                    const pukul = p.timeRange || getBellSlotByLabel(p.day, p.period)?.pukul;
+                    return `${p.day} (${formatJamKeDisplay(p.period)}${pukul ? ` · ${pukul}` : ''})${
+                      p.day === todayDayName ? ' — Hari Ini' : ''
+                    }`;
+                  })
                   .join(' · ')}
               </p>
             </div>

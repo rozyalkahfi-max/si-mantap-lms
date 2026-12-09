@@ -46,8 +46,16 @@ import {
   PicketImportValidatedRow,
   ValidationSummary,
 } from '../../utils/excel';
+import {
+  getBellSlotsForDay,
+  getBellSlotByLabel,
+  formatJamKeDisplay,
+  getSlotSortOrder,
+  normalizePicketPeriodLabel,
+  SCHOOL_DAYS,
+} from '../../utils/schoolBellSchedule';
 
-const PICKET_DAYS: PicketDay[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const PICKET_DAYS: PicketDay[] = SCHOOL_DAYS;
 
 const LEAVE_TYPES: PicketLeaveType[] = [
   'Izin Keluar Sementara',
@@ -170,16 +178,19 @@ export const PicketView: React.FC = () => {
   // Admin: Add/Edit Picket Schedule Modal
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<PicketScheduleItem | null>(null);
+  const [showBellReference, setShowBellReference] = useState(false);
   const [scheduleForm, setScheduleForm] = useState<{
     teacherSelection: string;
     customTeacherName: string;
     day: PicketDay;
     period: string;
+    timeRange: string;
   }>({
     teacherSelection: '',
     customTeacherName: '',
     day: 'Senin',
-    period: '1-4',
+    period: '1',
+    timeRange: '07.00-07.40',
   });
 
   // Admin: Excel Upload Modal
@@ -235,7 +246,7 @@ export const PicketView: React.FC = () => {
     const shiftOnDay = myPicketSchedules.find((p) => p.day === dayName);
     if (shiftOnDay) return shiftOnDay.period;
     if (myPicketSchedules.length > 0) return myPicketSchedules[0].period;
-    return '1-8';
+    return '1';
   };
 
   const openJournalModal = (presetCategory: PicketJournalCategory = 'izin_siswa', presetPeriod?: string) => {
@@ -270,11 +281,13 @@ export const PicketView: React.FC = () => {
 
   const handleOpenAddSchedule = () => {
     setEditingSchedule(null);
+    const firstSlot = getBellSlotsForDay('Senin')[0];
     setScheduleForm({
       teacherSelection: teachers[0]?.id || 'CUSTOM',
       customTeacherName: '',
       day: 'Senin',
-      period: '1-4',
+      period: firstSlot.label,
+      timeRange: firstSlot.pukul,
     });
     setIsScheduleModalOpen(true);
   };
@@ -286,11 +299,14 @@ export const PicketView: React.FC = () => {
         (item.teacherId && t.id === item.teacherId) ||
         normalizePersonName(t.name) === normalizePersonName(item.teacherName)
     );
+    const normPeriod = normalizePicketPeriodLabel(item.period) || item.period;
+    const bellSlot = getBellSlotByLabel(item.day, normPeriod);
     setScheduleForm({
       teacherSelection: matched ? matched.id : 'CUSTOM',
       customTeacherName: matched ? '' : item.teacherName,
       day: item.day,
-      period: item.period,
+      period: normPeriod,
+      timeRange: item.timeRange || bellSlot?.pukul || '',
     });
     setIsScheduleModalOpen(true);
   };
@@ -299,7 +315,9 @@ export const PicketView: React.FC = () => {
     e.preventDefault();
     const matchedTeacher = teachers.find((t) => t.id === scheduleForm.teacherSelection);
     const finalName = matchedTeacher ? matchedTeacher.name : scheduleForm.customTeacherName.trim();
-    const cleanedPeriod = scheduleForm.period.replace(/^jam\s*ke[-\s]*/i, '').trim();
+    const cleanedPeriod = normalizePicketPeriodLabel(scheduleForm.period);
+    const autoBell = getBellSlotByLabel(scheduleForm.day, cleanedPeriod);
+    const finalTimeRange = scheduleForm.timeRange.trim() || autoBell?.pukul || '';
 
     if (!finalName || !cleanedPeriod) {
       showToast('error', 'Nama guru dan Jam Ke wajib diisi.');
@@ -313,6 +331,7 @@ export const PicketView: React.FC = () => {
       teacherName: finalName,
       day: scheduleForm.day,
       period: cleanedPeriod,
+      timeRange: finalTimeRange,
       academicYear: settings.activeAcademicYear,
       semester: settings.activeSemester,
     };
@@ -322,7 +341,12 @@ export const PicketView: React.FC = () => {
       showToast('success', `Jadwal piket ${finalName} berhasil diperbarui.`);
     } else {
       addPicketSchedule(payload);
-      showToast('success', `Jadwal piket ${finalName} (${scheduleForm.day}, Jam Ke-${cleanedPeriod}) ditambahkan.`);
+      showToast(
+        'success',
+        `Jadwal piket ${finalName} (${scheduleForm.day}, ${formatJamKeDisplay(cleanedPeriod)}${
+          finalTimeRange ? ` · ${finalTimeRange}` : ''
+        }) ditambahkan.`
+      );
     }
     setIsScheduleModalOpen(false);
   };
@@ -356,6 +380,7 @@ export const PicketView: React.FC = () => {
         teacherName: item.data.teacherName,
         day: item.data.day,
         period: item.data.period,
+        timeRange: item.data.timeRange,
         academicYear: settings.activeAcademicYear,
         semester: settings.activeSemester,
       }));
@@ -480,7 +505,7 @@ export const PicketView: React.FC = () => {
             category: journalForm.violationCategory,
             violationType: journalForm.violationType.trim(),
             violationName: journalForm.violationType.trim(),
-            description: `[Jurnal Piket ${dayName}, Jam Ke-${periodLabel} · Pukul ${entryPayload.incidentTime}] ${journalForm.description.trim()}`,
+            description: `[Jurnal Piket ${dayName}, ${formatJamKeDisplay(periodLabel)} · Pukul ${entryPayload.incidentTime}] ${journalForm.description.trim()}`,
             points: Number(journalForm.violationPoints),
             reporterCode: actorCode,
             reporterName: `${actorName} (Guru Piket)`,
@@ -528,7 +553,8 @@ export const PicketView: React.FC = () => {
           return (
             item.teacherName.toLowerCase().includes(q) ||
             item.day.toLowerCase().includes(q) ||
-            item.period.toLowerCase().includes(q)
+            item.period.toLowerCase().includes(q) ||
+            (item.timeRange || '').toLowerCase().includes(q)
           );
         }
         return true;
@@ -536,7 +562,7 @@ export const PicketView: React.FC = () => {
       .sort((a, b) => {
         const dDiff = (dayOrder[a.day] || 99) - (dayOrder[b.day] || 99);
         if (dDiff !== 0) return dDiff;
-        return a.period.localeCompare(b.period, undefined, { numeric: true });
+        return getSlotSortOrder(a.day, a.period) - getSlotSortOrder(b.day, b.period);
       });
   }, [isAdmin, isKepsek, picketSchedules, myPicketSchedules, dayFilter, searchTerm]);
 
@@ -545,7 +571,7 @@ export const PicketView: React.FC = () => {
     () =>
       picketSchedules
         .filter((p) => p.day === todayDay)
-        .sort((a, b) => a.period.localeCompare(b.period, undefined, { numeric: true })),
+        .sort((a, b) => getSlotSortOrder(a.day, a.period) - getSlotSortOrder(b.day, b.period)),
     [picketSchedules, todayDay]
   );
 
@@ -682,7 +708,7 @@ export const PicketView: React.FC = () => {
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
             {isAdmin
-              ? 'Kelola master jadwal piket guru (Upload & Download Excel format Nama - Hari - Jam Ke), pantau jurnal kejadian luar kelas, izin keluar/pulang siswa, dan pelanggaran jam piket.'
+              ? 'Kelola master jadwal piket guru (Upload & Download Excel format Nama - Hari - Jam Ke - Pukul), pantau jurnal kejadian luar kelas, izin keluar/pulang siswa, dan pelanggaran jam piket.'
               : isKepsek
               ? 'Supervisi langsung petugas piket harian, jurnal kejadian di luar kelas, serta laporan izin keluar/pulang dan pelanggaran siswa secara realtime.'
               : 'Catat kejadian luar kelas, izin keluar/pulang siswa (terhubung otomatis ke Wali Kelas), serta poin pelanggaran siswa selama jam piket Anda.'}
@@ -695,7 +721,7 @@ export const PicketView: React.FC = () => {
               <button
                 onClick={() => generatePicketScheduleTemplate(teachers)}
                 className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                title="Unduh template Excel (Nama - Hari - Jam Ke)"
+                title="Unduh template Excel (Nama - Hari - Jam Ke - Pukul)"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Template Excel</span>
@@ -751,7 +777,7 @@ export const PicketView: React.FC = () => {
             {isAdmin || isKepsek
               ? `${todayDutyTeam.length} petugas piket hari ${todayDay}`
               : myTodayShifts.length > 0
-              ? `Piket hari ini: Jam Ke-${myTodayShifts.map((s) => s.period).join(', ')}`
+              ? `Piket hari ini: ${myTodayShifts.map((s) => formatJamKeDisplay(s.period)).join(', ')}`
               : `Tidak ada piket hari ${todayDay}`}
           </p>
         </div>
@@ -879,7 +905,16 @@ export const PicketView: React.FC = () => {
                     Anda Bertugas Piket Hari Ini ({todayDay}, {todayISO})
                   </h3>
                   <p className="text-xs text-amber-800 mt-0.5">
-                    Shift Piket: <strong className="font-mono">Jam Ke-{myTodayShifts.map((s) => s.period).join(', ')}</strong>. Catat seluruh kejadian luar kelas, izin keluar/pulang siswa, maupun pelanggaran siswa pada jurnal piket.
+                    Shift Piket:{' '}
+                    <strong className="font-mono">
+                      {myTodayShifts
+                        .map((s) => {
+                          const pukul = s.timeRange || getBellSlotByLabel(s.day, s.period)?.pukul;
+                          return `${formatJamKeDisplay(s.period)}${pukul ? ` (${pukul})` : ''}`;
+                        })
+                        .join(', ')}
+                    </strong>
+                    . Catat seluruh kejadian luar kelas, izin keluar/pulang siswa, maupun pelanggaran siswa pada jurnal piket.
                   </p>
                 </div>
               </div>
@@ -959,14 +994,52 @@ export const PicketView: React.FC = () => {
               </div>
             </div>
 
-            {/* Format Reminder for Admin */}
-            {isAdmin && (
-              <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex items-start gap-2">
+            {/* Format Reminder & School Bell Reference Toggle */}
+            <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
                 <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                 <span>
-                  Urutan kolom Excel Master Jadwal Piket: <strong className="font-mono">Nama</strong> |{' '}
-                  <strong className="font-mono">Hari</strong> | <strong className="font-mono">Jam Ke</strong>. Setelah diunggah, menu <strong>Jadwal Piket Guru</strong> otomatis muncul di seluruh akun guru yang namanya tercantum di master.
+                  Format 4 Kolom Master Piket: <strong className="font-mono">Nama</strong> |{' '}
+                  <strong className="font-mono">Hari</strong> | <strong className="font-mono">Jam Ke</strong> (per jam tunggal: 1–9, Istirahat 1–3) |{' '}
+                  <strong className="font-mono">Pukul</strong> (otomatis mengikuti jam sekolah Senin–Kamis 9 JP &amp; Jumat 7 JP).
                 </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBellReference((v) => !v)}
+                className="px-2.5 py-1 rounded-md bg-white hover:bg-blue-100 border border-blue-300 text-blue-800 font-semibold text-[11px] shrink-0 cursor-pointer flex items-center gap-1"
+              >
+                <Clock className="w-3 h-3" />
+                <span>{showBellReference ? 'Tutup Referensi Jam' : 'Lihat Jam Sekolah & Istirahat'}</span>
+              </button>
+            </div>
+
+            {showBellReference && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                {[
+                  { title: 'Senin (9 JP + 3 Istirahat)', day: 'Senin' },
+                  { title: 'Selasa – Kamis (9 JP + 3 Istirahat)', day: 'Selasa' },
+                  { title: 'Jumat (7 JP + 2 Istirahat)', day: 'Jumat' },
+                ].map((group) => (
+                  <div key={group.title} className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-900 text-white font-bold text-[11px]">
+                      {group.title}
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {getBellSlotsForDay(group.day).map((slot) => (
+                        <div
+                          key={slot.id}
+                          className={`px-3 py-1.5 flex items-center justify-between gap-2 ${
+                            slot.type === 'break' ? 'bg-amber-50/90 text-amber-950 font-semibold' : 'text-slate-700'
+                          }`}
+                        >
+                          <span>{slot.displayLabel}</span>
+                          <span className="font-mono font-bold">{slot.pukul}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -981,7 +1054,7 @@ export const PicketView: React.FC = () => {
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1 max-w-md mx-auto">
                   {isAdmin
-                    ? 'Unduh Template Excel (kolom: Nama - Hari - Jam Ke), lengkapi nama guru, lalu klik Upload Master Piket.'
+                    ? 'Unduh Template Excel (kolom: Nama - Hari - Jam Ke - Pukul), lengkapi nama guru, lalu klik Upload Master Piket.'
                     : 'Hubungi Admin Operator untuk mengunggah jadwal piket guru.'}
                 </p>
               </div>
@@ -997,6 +1070,9 @@ export const PicketView: React.FC = () => {
                         )
                     );
                     const isToday = item.day === todayDay;
+                    const resolvedPukul =
+                      item.timeRange || getBellSlotByLabel(item.day, item.period)?.pukul || '-';
+                    const isBreakSlot = item.period.toLowerCase().includes('istirahat');
                     return (
                       <div
                         key={item.id}
@@ -1011,8 +1087,17 @@ export const PicketView: React.FC = () => {
                               <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">
                                 {item.day}
                               </span>
-                              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-mono font-bold text-[10px]">
-                                Jam Ke-{item.period}
+                              <span
+                                className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
+                                  isBreakSlot
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    : 'bg-slate-200 text-slate-800'
+                                }`}
+                              >
+                                {formatJamKeDisplay(item.period)}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-mono text-[10px] font-semibold">
+                                {resolvedPukul}
                               </span>
                               {isToday && (
                                 <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
@@ -1070,6 +1155,7 @@ export const PicketView: React.FC = () => {
                         <th className="px-4 py-3">Nama</th>
                         <th className="px-4 py-3">Hari</th>
                         <th className="px-4 py-3">Jam Ke</th>
+                        <th className="px-4 py-3">Pukul</th>
                         <th className="px-4 py-3">Status Koneksi Akun</th>
                         <th className="px-4 py-3 text-right">Aksi</th>
                       </tr>
@@ -1082,10 +1168,19 @@ export const PicketView: React.FC = () => {
                             normalizePersonName(t.name) === normalizePersonName(item.teacherName)
                         );
                         const isToday = item.day === todayDay;
+                        const resolvedPukul =
+                          item.timeRange || getBellSlotByLabel(item.day, item.period)?.pukul || '-';
+                        const isBreakSlot = item.period.toLowerCase().includes('istirahat');
                         return (
                           <tr
                             key={item.id}
-                            className={isToday ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50'}
+                            className={
+                              isBreakSlot
+                                ? 'bg-amber-50/60 hover:bg-amber-50'
+                                : isToday
+                                ? 'bg-blue-50/30 hover:bg-blue-50/60'
+                                : 'hover:bg-slate-50'
+                            }
                           >
                             <td className="px-4 py-2.5 font-mono text-slate-400">{idx + 1}</td>
                             <td className="px-4 py-2.5">
@@ -1104,8 +1199,19 @@ export const PicketView: React.FC = () => {
                                 )}
                               </span>
                             </td>
-                            <td className="px-4 py-2.5 font-mono font-bold text-slate-800">
-                              Jam Ke-{item.period}
+                            <td className="px-4 py-2.5">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded font-mono font-bold text-[11px] ${
+                                  isBreakSlot
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    : 'text-slate-800 bg-slate-100'
+                                }`}
+                              >
+                                {formatJamKeDisplay(item.period)}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                              {resolvedPukul}
                             </td>
                             <td className="px-4 py-2.5">
                               {matchedTeacher ? (
@@ -1167,17 +1273,23 @@ export const PicketView: React.FC = () => {
                 <span>Tim Guru Piket Hari Ini ({todayDay})</span>
               </h4>
               <div className="flex flex-wrap gap-2">
-                {todayDutyTeam.map((t) => (
-                  <div
-                    key={t.id}
-                    className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex items-center gap-2"
-                  >
-                    <span className="font-semibold text-slate-800">{t.teacherName}</span>
-                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
-                      Jam Ke-{t.period}
-                    </span>
-                  </div>
-                ))}
+                {todayDutyTeam.map((t) => {
+                  const pukul = t.timeRange || getBellSlotByLabel(t.day, t.period)?.pukul;
+                  return (
+                    <div
+                      key={t.id}
+                      className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex items-center gap-2"
+                    >
+                      <span className="font-semibold text-slate-800">{t.teacherName}</span>
+                      <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
+                        {formatJamKeDisplay(t.period)}
+                      </span>
+                      {pukul && (
+                        <span className="font-mono text-[10px] text-slate-500">{pukul}</span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1302,7 +1414,7 @@ export const PicketView: React.FC = () => {
                           {entry.day}, {entry.date} · {entry.incidentTime} WIB
                         </span>
                         <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                          Piket Jam Ke-{entry.picketPeriod}
+                          Piket {formatJamKeDisplay(entry.picketPeriod)}
                         </span>
                       </div>
 
@@ -1476,7 +1588,7 @@ export const PicketView: React.FC = () => {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                     <span>
-                      Dilaporkan oleh Guru Piket: <strong className="text-slate-800">{entry.teacherName}</strong> (Jam Ke-{entry.picketPeriod})
+                      Dilaporkan oleh Guru Piket: <strong className="text-slate-800">{entry.teacherName}</strong> ({formatJamKeDisplay(entry.picketPeriod)})
                     </span>
                     {entry.returnStatus && (
                       <span className="font-semibold text-indigo-800">
@@ -1543,14 +1655,22 @@ export const PicketView: React.FC = () => {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Hari</label>
                   <select
                     value={scheduleForm.day}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, day: e.target.value as PicketDay })
-                    }
+                    onChange={(e) => {
+                      const nextDay = e.target.value as PicketDay;
+                      const daySlots = getBellSlotsForDay(nextDay);
+                      const matching = daySlots.find((s) => s.label === scheduleForm.period) || daySlots[0];
+                      setScheduleForm({
+                        ...scheduleForm,
+                        day: nextDay,
+                        period: matching.label,
+                        timeRange: matching.pukul,
+                      });
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     {PICKET_DAYS.map((d) => (
@@ -1563,13 +1683,39 @@ export const PicketView: React.FC = () => {
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Jam Ke</label>
+                  <select
+                    value={scheduleForm.period}
+                    onChange={(e) => {
+                      const nextPeriod = e.target.value;
+                      const matched = getBellSlotByLabel(scheduleForm.day, nextPeriod);
+                      setScheduleForm({
+                        ...scheduleForm,
+                        period: nextPeriod,
+                        timeRange: matched ? matched.pukul : scheduleForm.timeRange,
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {getBellSlotsForDay(scheduleForm.day).map((slot) => (
+                      <option key={slot.id} value={slot.label}>
+                        {slot.displayLabel} ({slot.pukul})
+                      </option>
+                    ))}
+                    {!getBellSlotByLabel(scheduleForm.day, scheduleForm.period) && scheduleForm.period && (
+                      <option value={scheduleForm.period}>{formatJamKeDisplay(scheduleForm.period)}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Pukul</label>
                   <input
                     type="text"
                     required
-                    value={scheduleForm.period}
-                    onChange={(e) => setScheduleForm({ ...scheduleForm, period: e.target.value })}
-                    placeholder="Contoh: 1-4 atau 5-8"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={scheduleForm.timeRange}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, timeRange: e.target.value })}
+                    placeholder="07.00-07.40"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               </div>
@@ -1663,8 +1809,13 @@ export const PicketView: React.FC = () => {
                         {row.data.day}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[10px]">
-                        Jam Ke-{row.data.period}
+                        {formatJamKeDisplay(row.data.period)}
                       </span>
+                      {row.data.timeRange && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono text-[10px] font-semibold">
+                          {row.data.timeRange}
+                        </span>
+                      )}
                     </div>
                     {!row.isValid && (
                       <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
@@ -1840,14 +1991,24 @@ export const PicketView: React.FC = () => {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Jam Ke Piket</label>
-                  <input
-                    type="text"
+                  <select
                     required
                     value={journalForm.picketPeriod}
                     onChange={(e) => setJournalForm({ ...journalForm, picketPeriod: e.target.value })}
-                    placeholder="Contoh: 1-4"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  >
+                    {getBellSlotsForDay(getIndonesianDayName(journalForm.date)).map((slot) => (
+                      <option key={slot.id} value={slot.label}>
+                        {slot.displayLabel} ({slot.pukul})
+                      </option>
+                    ))}
+                    {journalForm.picketPeriod &&
+                      !getBellSlotByLabel(getIndonesianDayName(journalForm.date), journalForm.picketPeriod) && (
+                        <option value={journalForm.picketPeriod}>
+                          {formatJamKeDisplay(journalForm.picketPeriod)}
+                        </option>
+                      )}
+                  </select>
                 </div>
               </div>
 
