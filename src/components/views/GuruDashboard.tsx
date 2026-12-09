@@ -14,6 +14,7 @@ import {
   Shield,
   ClipboardList,
   Coffee,
+  FileText,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -294,11 +295,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
               return (
                 <div
                   key={slot.id}
-                  className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
-                    picketShift
-                      ? 'bg-amber-100/80 border-amber-400 text-amber-950'
-                      : 'bg-amber-50/70 border-amber-200 text-amber-900'
-                  }`}
+                  className="px-3.5 py-2.5 rounded-xl border bg-amber-50/70 border-amber-200 text-amber-900 flex flex-wrap items-center justify-between gap-2 text-xs"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 font-bold">
@@ -312,26 +309,6 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
                       <span className="text-[11px] text-amber-800/90">· {slot.note}</span>
                     )}
                   </div>
-
-                  {picketShift && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold">
-                        <Shield className="w-3 h-3" />
-                        <span>Tugas Piket Anda</span>
-                      </span>
-                      <button
-                        onClick={() => {
-                          try {
-                            window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
-                          } catch {}
-                          onNavigate('piket');
-                        }}
-                        className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
-                      >
-                        Isi Jurnal Piket
-                      </button>
-                    </div>
-                  )}
                 </div>
               );
             }
@@ -477,27 +454,29 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
       </div>
 
       {/* Integrated Jadwal Piket Guru Section (Directly Below Jadwal Pembelajaran) */}
-      {myPicketSchedules.length > 0 && (
-        <div className="bg-white border border-amber-200 rounded-xl p-5 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-100 pb-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-amber-600" />
-                  <span>Jadwal Piket Guru Saya</span>
-                </h3>
-                {myTodayPicket.length > 0 && (
-                  <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300">
-                    Bertugas Piket Hari Ini ({todayDayName})
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Catat kejadian di luar kelas, izin keluar/pulang siswa (terhubung otomatis ke Wali Kelas), dan poin pelanggaran siswa selama jam piket.
-              </p>
+      <div className="bg-white border border-amber-200 rounded-xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-100 pb-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-amber-600" />
+                <span>Jadwal Piket Guru</span>
+              </h3>
+              {myTodayPicket.length > 0 && (
+                <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300">
+                  Bertugas Piket Hari Ini ({todayDayName})
+                </span>
+              )}
             </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {myPicketSchedules.length > 0
+                ? 'Catat kejadian di luar kelas, izin keluar/pulang siswa (terhubung otomatis ke Wali Kelas), dan poin pelanggaran siswa selama jam piket.'
+                : 'Jadwal piket guru tampil otomatis sesuai Master Jadwal Piket yang diunggah oleh Admin.'}
+            </p>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {myPicketSchedules.length > 0 && (
               <button
                 onClick={() => {
                   try {
@@ -510,16 +489,30 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
                 <ClipboardList className="w-3.5 h-3.5" />
                 <span>Isi Jurnal Piket ({myPicketJournals.length})</span>
               </button>
-              <button
-                onClick={() => onNavigate('piket')}
-                className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <span>Buka Menu Piket</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            )}
+            <button
+              onClick={() => onNavigate('piket')}
+              className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <span>Buka Menu Piket</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
+        </div>
 
+        {myPicketSchedules.length === 0 ? (
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              Belum ada shift piket pribadi yang tercantum untuk akun Anda di Master Jadwal Piket Admin.
+            </span>
+            <button
+              onClick={() => onNavigate('piket')}
+              className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg text-slate-700 font-semibold text-xs cursor-pointer shrink-0"
+            >
+              Lihat Master Piket Sekolah
+            </button>
+          </div>
+        ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {myPicketSchedules.map((pkt) => {
               const isToday = pkt.day === todayDayName;
@@ -564,11 +557,26 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
               );
             })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Quick Action Navigation Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div
+          onClick={() => onNavigate('rekap_jurnal_guru')}
+          className="bg-white border border-slate-200 hover:border-emerald-500 rounded-xl p-4 shadow-xs transition-all cursor-pointer group"
+        >
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center mb-2">
+            <FileText className="w-4 h-4" />
+          </div>
+          <h4 className="text-xs font-bold text-slate-900 group-hover:text-emerald-700">
+            Rekap Jurnal Mengajar
+          </h4>
+          <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+            Lihat rekap jurnal pembelajaran Harian, Mingguan, dan Bulanan serta unduh laporan Excel &amp; PDF resmi.
+          </p>
+        </div>
+
         <div
           onClick={() => onNavigate('grading')}
           className="bg-white border border-slate-200 hover:border-blue-500 rounded-xl p-4 shadow-xs transition-all cursor-pointer group"

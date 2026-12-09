@@ -86,9 +86,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     )?.classId ||
     '';
 
-  // Connected teacher picket schedule resolution (auto-shows menu when teacher exists in Master Jadwal Piket)
+  // Connected teacher picket schedule resolution
   const myPicketSchedules = getTeacherPicketSchedules(picketSchedules, currentUser, teachers);
-  const hasMyPicket = myPicketSchedules.length > 0;
   const todayDay = getIndonesianDayName();
   const isPicketToday = myPicketSchedules.some((p) => p.day === todayDay);
   const walasPicketReportCount = resolvedWalasClassId
@@ -177,25 +176,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             items: [
               { id: 'guru_dash', label: 'Dashboard Guru', icon: LayoutDashboard },
               { id: 'guru_schedule', label: 'Jadwal Mengajar Saya', icon: CalendarDays },
-              ...(hasMyPicket
-                ? [
-                    {
-                      id: 'piket',
-                      label: 'Jadwal Piket Guru',
-                      icon: Shield,
-                      badge: isPicketToday ? 'Hari Ini' : myPicketSchedules.length,
-                      badgeColor: isPicketToday
-                        ? 'bg-amber-500 text-slate-950 font-bold'
-                        : 'bg-blue-500 text-white',
-                    },
-                  ]
-                : []),
+              {
+                id: 'piket',
+                label: 'Jadwal Piket Guru',
+                icon: Shield,
+                badge: isPicketToday ? 'Hari Ini' : myPicketSchedules.length || undefined,
+                badgeColor: isPicketToday
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'bg-blue-500 text-white',
+              },
             ],
           },
           {
             title: 'Administrasi Pembelajaran',
             items: [
               { id: 'attendance', label: 'Absensi Siswa (Presensi)', icon: CheckSquare },
+              { id: 'rekap_jurnal_guru', label: 'Rekap Jurnal Mengajar', icon: FileText },
               { id: 'grading', label: 'Input Penilaian Siswa', icon: Award },
             ],
           },
@@ -214,27 +210,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             items: [
               { id: 'wali_dash', label: 'Dashboard Wali Kelas', icon: LayoutDashboard },
               { id: 'wali_students', label: `Data Siswa Kelas ${resolvedWalasClassId}`, icon: GraduationCap },
-              ...(hasMyPicket
-                ? [
-                    {
-                      id: 'piket',
-                      label: 'Jadwal Piket Guru',
-                      icon: Shield,
-                      badge: isPicketToday ? 'Hari Ini' : walasPicketReportCount || myPicketSchedules.length,
-                      badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-                    },
-                  ]
-                : resolvedWalasClassId
-                ? [
-                    {
-                      id: 'piket',
-                      label: 'Laporan Piket Kelas',
-                      icon: Shield,
-                      badge: walasPicketReportCount || undefined,
-                      badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-                    },
-                  ]
-                : []),
+              {
+                id: 'piket',
+                label: 'Jadwal Piket Guru',
+                icon: Shield,
+                badge: isPicketToday
+                  ? 'Hari Ini'
+                  : walasPicketReportCount || myPicketSchedules.length || undefined,
+                badgeColor: 'bg-amber-500 text-slate-950 font-bold',
+              },
             ],
           },
           {
@@ -268,17 +252,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {
             items: [
               { id: 'bk_dash', label: 'Dashboard BK', icon: LayoutDashboard },
-              ...(hasMyPicket
-                ? [
-                    {
-                      id: 'piket',
-                      label: 'Jadwal Piket Guru',
-                      icon: Shield,
-                      badge: isPicketToday ? 'Hari Ini' : myPicketSchedules.length,
-                      badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-                    },
-                  ]
-                : []),
+              {
+                id: 'piket',
+                label: 'Jadwal Piket Guru',
+                icon: Shield,
+                badge: isPicketToday ? 'Hari Ini' : myPicketSchedules.length || undefined,
+                badgeColor: isPicketToday
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'bg-blue-500 text-white',
+              },
               {
                 id: 'bk_priority',
                 label: 'Siswa Prioritas (>30 Poin)',

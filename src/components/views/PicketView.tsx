@@ -19,6 +19,7 @@ import {
   RotateCcw,
   ClipboardList,
   Info,
+  FileDown,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -42,7 +43,6 @@ import {
   generatePicketScheduleTemplate,
   exportPicketScheduleMaster,
   validatePicketScheduleImport,
-  exportToExcel,
   PicketImportValidatedRow,
   ValidationSummary,
 } from '../../utils/excel';
@@ -54,6 +54,16 @@ import {
   normalizePicketPeriodLabel,
   SCHOOL_DAYS,
 } from '../../utils/schoolBellSchedule';
+import {
+  JournalPeriodMode,
+  getCurrentMonthISO,
+  getWeekBounds,
+  matchesJournalPeriod,
+  getPeriodDisplayLabel,
+  getPeriodFileSuffix,
+  exportPicketJournalsExcelFile,
+  exportPicketJournalsPdf,
+} from '../../utils/journalExportPdf';
 
 const PICKET_DAYS: PicketDay[] = SCHOOL_DAYS;
 
@@ -164,15 +174,18 @@ export const PicketView: React.FC = () => {
         }
       }
     } catch {}
-    if (isWaliKelas && !hasMyPicket) return 'walas_laporan';
     return 'jadwal';
   };
 
   const [activeTab, setActiveTab] = useState<'jadwal' | 'jurnal' | 'walas_laporan'>(initialDefaultTab);
+  const [teacherScheduleScope, setTeacherScheduleScope] = useState<'mine' | 'master'>('mine');
   const [dayFilter, setDayFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [journalCategoryFilter, setJournalCategoryFilter] = useState<string>('ALL');
-  const [journalDateFilter, setJournalDateFilter] = useState<string>('');
+  const [journalPeriodMode, setJournalPeriodMode] = useState<JournalPeriodMode>('semua');
+  const [journalSelectedDay, setJournalSelectedDay] = useState<string>(todayISO);
+  const [journalSelectedWeek, setJournalSelectedWeek] = useState<string>(todayISO);
+  const [journalSelectedMonth, setJournalSelectedMonth] = useState<string>(getCurrentMonthISO());
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Admin: Add/Edit Picket Schedule Modal
@@ -534,9 +547,14 @@ export const PicketView: React.FC = () => {
     }
   };
 
-  // Filtered picket schedules for display (Admin/Kepsek see all; Teachers see their own shifts)
+  // Filtered picket schedules for display (Admin/Kepsek see all; Teachers can switch between personal shifts and uploaded Master Admin)
   const visibleSchedules = useMemo(() => {
-    const base = isAdmin || isKepsek ? picketSchedules : myPicketSchedules;
+    const base =
+      isAdmin || isKepsek
+        ? picketSchedules
+        : teacherScheduleScope === 'master'
+        ? picketSchedules
+        : myPicketSchedules;
     const dayOrder: Record<string, number> = {
       Senin: 1,
       Selasa: 2,
@@ -564,7 +582,7 @@ export const PicketView: React.FC = () => {
         if (dDiff !== 0) return dDiff;
         return getSlotSortOrder(a.day, a.period) - getSlotSortOrder(b.day, b.period);
       });
-  }, [isAdmin, isKepsek, picketSchedules, myPicketSchedules, dayFilter, searchTerm]);
+  }, [isAdmin, isKepsek, teacherScheduleScope, picketSchedules, myPicketSchedules, dayFilter, searchTerm]);
 
   // Team on duty today (useful for teachers to know colleagues on picket today)
   const todayDutyTeam = useMemo(
@@ -575,13 +593,23 @@ export const PicketView: React.FC = () => {
     [picketSchedules, todayDay]
   );
 
-  // Filtered Journals (Admin/Kepsek see all; Teachers see their own journals)
+  // Filtered Journals (Admin/Kepsek see all; Teachers see their own journals) with Harian/Mingguan/Bulanan/Semua filter
   const visibleJournals = useMemo(() => {
     const base = isAdmin || isKepsek ? picketJournals : myPicketJournals;
     return base
       .filter((j) => {
         if (journalCategoryFilter !== 'ALL' && j.category !== journalCategoryFilter) return false;
-        if (journalDateFilter && j.date !== journalDateFilter) return false;
+        if (
+          !matchesJournalPeriod(
+            j.date,
+            journalPeriodMode,
+            journalSelectedDay,
+            journalSelectedWeek,
+            journalSelectedMonth
+          )
+        ) {
+          return false;
+        }
         if (searchTerm.trim()) {
           const q = searchTerm.trim().toLowerCase();
           return (
@@ -596,38 +624,197 @@ export const PicketView: React.FC = () => {
         return true;
       })
       .sort((a, b) => `${b.date} ${b.incidentTime}`.localeCompare(`${a.date} ${a.incidentTime}`));
-  }, [isAdmin, isKepsek, picketJournals, myPicketJournals, journalCategoryFilter, journalDateFilter, searchTerm]);
+  }, [
+    isAdmin,
+    isKepsek,
+    picketJournals,
+    myPicketJournals,
+    journalCategoryFilter,
+    journalPeriodMode,
+    journalSelectedDay,
+    journalSelectedWeek,
+    journalSelectedMonth,
+    searchTerm,
+  ]);
 
-  const handleExportJournalsExcel = (entries: PicketJournalEntry[], filenamePrefix: string) => {
-    const rows = entries.map((j, idx) => ({
-      No: idx + 1,
-      Hari: j.day,
-      Tanggal: j.date,
-      Jam: j.incidentTime,
-      'Jam Ke Piket': j.picketPeriod,
-      'Guru Piket': j.teacherName,
-      Kategori:
-        j.category === 'izin_siswa'
-          ? j.leaveType || 'Izin Keluar / Pulang'
-          : j.category === 'pelanggaran_siswa'
-          ? 'Pelanggaran Siswa'
-          : 'Kejadian Umum',
-      'Nama Siswa': j.studentName || '-',
-      Kelas: j.classId || '-',
-      'Alasan / Jenis Pelanggaran':
-        j.category === 'izin_siswa'
-          ? j.leaveReason || '-'
-          : j.category === 'pelanggaran_siswa'
-          ? `${j.violationType || '-'} (+${j.violationPoints || 0} Poin)`
-          : '-',
-      'Status Kembali / Penjemput':
-        j.category === 'izin_siswa'
-          ? `${j.returnStatus || '-'}${j.returnedAt ? ` (${j.returnedAt})` : ''}${j.escortInfo ? ` · ${j.escortInfo}` : ''}`
-          : '-',
-      'Kronologi / Keterangan': j.description,
-      'Tindak Lanjut': j.followUp || '-',
-    }));
-    exportToExcel(rows, 'Jurnal Piket Guru', `${filenamePrefix}_${todayISO}`);
+  // Filtered Wali Kelas Class Reports by Period (Harian/Mingguan/Bulanan/Semua)
+  const filteredWalasPicketReports = useMemo(() => {
+    return myClassPicketReports.filter((j) =>
+      matchesJournalPeriod(
+        j.date,
+        journalPeriodMode,
+        journalSelectedDay,
+        journalSelectedWeek,
+        journalSelectedMonth
+      )
+    );
+  }, [
+    myClassPicketReports,
+    journalPeriodMode,
+    journalSelectedDay,
+    journalSelectedWeek,
+    journalSelectedMonth,
+  ]);
+
+  const activePeriodLabel = getPeriodDisplayLabel(
+    journalPeriodMode,
+    journalSelectedDay,
+    journalSelectedWeek,
+    journalSelectedMonth
+  );
+  const activePeriodSuffix = getPeriodFileSuffix(
+    journalPeriodMode,
+    journalSelectedDay,
+    journalSelectedWeek,
+    journalSelectedMonth
+  );
+  const activeWeekBounds = getWeekBounds(journalSelectedWeek);
+
+  const handleDownloadPicketJournals = (
+    entries: PicketJournalEntry[],
+    format: 'excel' | 'pdf',
+    scopeTitle: string,
+    filenamePrefix: string,
+    officerLabel: string
+  ) => {
+    const filename = `${filenamePrefix}_${activePeriodSuffix}`;
+    if (format === 'excel') {
+      exportPicketJournalsExcelFile({
+        entries,
+        settings,
+        scopeTitle,
+        periodLabel: activePeriodLabel,
+        filename,
+      });
+    } else {
+      exportPicketJournalsPdf({
+        entries,
+        settings,
+        scopeTitle,
+        periodLabel: activePeriodLabel,
+        officerLabel,
+        officerName: teacherProfile.teacherName || currentUser?.name || 'Petugas Piket',
+        filename,
+      });
+    }
+    showToast(
+      'success',
+      `Berhasil mengunduh ${format === 'excel' ? 'Excel (.xlsx)' : 'PDF (.pdf)'} — ${activePeriodLabel} (${entries.length} catatan).`
+    );
+  };
+
+  const renderPeriodDownloadToolbar = (
+    entries: PicketJournalEntry[],
+    scopeTitle: string,
+    filenamePrefix: string,
+    officerLabel: string
+  ) => {
+    const periodModes: { id: JournalPeriodMode; label: string }[] = [
+      { id: 'harian', label: 'Harian' },
+      { id: 'mingguan', label: 'Mingguan' },
+      { id: 'bulanan', label: 'Bulanan' },
+      { id: 'semua', label: 'Semua' },
+    ];
+    return (
+      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+              <CalendarDays className="w-3.5 h-3.5 text-blue-600" />
+              <span>Periode Jurnal:</span>
+            </span>
+            <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5">
+              {periodModes.map((pm) => (
+                <button
+                  key={pm.id}
+                  type="button"
+                  onClick={() => setJournalPeriodMode(pm.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                    journalPeriodMode === pm.id
+                      ? 'bg-blue-700 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {pm.label}
+                </button>
+              ))}
+            </div>
+
+            {journalPeriodMode === 'harian' && (
+              <input
+                type="date"
+                value={journalSelectedDay}
+                onChange={(e) => setJournalSelectedDay(e.target.value)}
+                className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            )}
+            {journalPeriodMode === 'mingguan' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={journalSelectedWeek}
+                  onChange={(e) => setJournalSelectedWeek(e.target.value)}
+                  className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  title="Pilih tanggal dalam minggu yang diinginkan"
+                />
+                <span className="text-[11px] font-mono font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                  {activeWeekBounds.start} s/d {activeWeekBounds.end}
+                </span>
+              </div>
+            )}
+            {journalPeriodMode === 'bulanan' && (
+              <input
+                type="month"
+                value={journalSelectedMonth}
+                onChange={(e) => setJournalSelectedMonth(e.target.value)}
+                className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                handleDownloadPicketJournals(entries, 'excel', scopeTitle, filenamePrefix, officerLabel)
+              }
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>
+                Download Excel (
+                {journalPeriodMode === 'semua'
+                  ? 'Semua'
+                  : journalPeriodMode.charAt(0).toUpperCase() + journalPeriodMode.slice(1)}
+                )
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleDownloadPicketJournals(entries, 'pdf', scopeTitle, filenamePrefix, officerLabel)
+              }
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>
+                Download PDF (
+                {journalPeriodMode === 'semua'
+                  ? 'Semua'
+                  : journalPeriodMode.charAt(0).toUpperCase() + journalPeriodMode.slice(1)}
+                )
+              </span>
+            </button>
+          </div>
+        </div>
+        <div className="text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+          <span>
+            Aktif: <strong className="text-slate-900">{activePeriodLabel}</strong>
+          </span>
+          <span className="font-mono font-bold text-blue-800">{entries.length} Catatan Ditemukan</span>
+        </div>
+      </div>
+    );
   };
 
   const renderCategoryBadge = (entry: PicketJournalEntry) => {
@@ -824,47 +1011,43 @@ export const PicketView: React.FC = () => {
 
       {/* Navigation Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
-        {(isAdmin || isKepsek || hasMyPicket) && (
-          <button
-            onClick={() => setActiveTab('jadwal')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-              activeTab === 'jadwal'
-                ? 'bg-blue-700 text-white shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+        <button
+          onClick={() => setActiveTab('jadwal')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            activeTab === 'jadwal'
+              ? 'bg-blue-700 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <CalendarDays className="w-3.5 h-3.5" />
+          <span>{isAdmin || isKepsek ? 'Master Jadwal Piket' : 'Jadwal Piket Guru'}</span>
+          <span
+            className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+              activeTab === 'jadwal' ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
             }`}
           >
-            <CalendarDays className="w-3.5 h-3.5" />
-            <span>{isAdmin || isKepsek ? 'Master Jadwal Piket' : 'Jadwal Piket Saya'}</span>
-            <span
-              className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                activeTab === 'jadwal' ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {isAdmin || isKepsek ? picketSchedules.length : myPicketSchedules.length}
-            </span>
-          </button>
-        )}
+            {isAdmin || isKepsek ? picketSchedules.length : myPicketSchedules.length}
+          </span>
+        </button>
 
-        {(isAdmin || isKepsek || hasMyPicket) && (
-          <button
-            onClick={() => setActiveTab('jurnal')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-              activeTab === 'jurnal'
-                ? 'bg-blue-700 text-white shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+        <button
+          onClick={() => setActiveTab('jurnal')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            activeTab === 'jurnal'
+              ? 'bg-blue-700 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <ClipboardList className="w-3.5 h-3.5" />
+          <span>{isAdmin || isKepsek ? 'Semua Jurnal Piket' : 'Jurnal Piket Saya'}</span>
+          <span
+            className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+              activeTab === 'jurnal' ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
             }`}
           >
-            <ClipboardList className="w-3.5 h-3.5" />
-            <span>{isAdmin || isKepsek ? 'Semua Jurnal Piket' : 'Jurnal Piket Saya'}</span>
-            <span
-              className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                activeTab === 'jurnal' ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {isAdmin || isKepsek ? picketJournals.length : myPicketJournals.length}
-            </span>
-          </button>
-        )}
+            {isAdmin || isKepsek ? picketJournals.length : myPicketJournals.length}
+          </span>
+        </button>
 
         {isWaliKelas && myWalasClassId && (
           <button
@@ -937,6 +1120,41 @@ export const PicketView: React.FC = () => {
 
           {/* Filter & Search Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3">
+            {/* Teacher Scope Switcher: Jadwal Piket Saya vs Semua Master Jadwal Piket Admin */}
+            {isTeacherRole && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTeacherScheduleScope('mine')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      teacherScheduleScope === 'mine'
+                        ? 'bg-blue-700 text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    Jadwal Piket Saya ({myPicketSchedules.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTeacherScheduleScope('master')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      teacherScheduleScope === 'master'
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    Master Jadwal Piket Sekolah ({picketSchedules.length})
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  {hasMyPicket
+                    ? `Akun Anda terhubung dengan ${myPicketSchedules.length} shift piket dari Master Admin.`
+                    : 'Menampilkan jadwal sesuai Master Jadwal Piket yang diunggah Admin.'}
+                </span>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -1055,8 +1273,19 @@ export const PicketView: React.FC = () => {
                 <p className="text-[11px] text-slate-500 mt-1 max-w-md mx-auto">
                   {isAdmin
                     ? 'Unduh Template Excel (kolom: Nama - Hari - Jam Ke - Pukul), lengkapi nama guru, lalu klik Upload Master Piket.'
+                    : isTeacherRole && teacherScheduleScope === 'mine' && picketSchedules.length > 0
+                    ? 'Nama Anda belum tercantum di Master Jadwal Piket Admin. Anda tetap dapat melihat seluruh Master Jadwal Piket Sekolah.'
                     : 'Hubungi Admin Operator untuk mengunggah jadwal piket guru.'}
                 </p>
+                {isTeacherRole && teacherScheduleScope === 'mine' && picketSchedules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTeacherScheduleScope('master')}
+                    className="mt-3 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Lihat Master Jadwal Piket Sekolah ({picketSchedules.length})
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -1132,14 +1361,19 @@ export const PicketView: React.FC = () => {
                             <UserCheck className="w-3 h-3" />
                             {isLinked ? 'Terkoneksi ke Akun Guru' : 'Belum Cocok Master Guru'}
                           </span>
-                          {isTeacherRole && (
-                            <button
-                              onClick={() => openJournalModal('izin_siswa', item.period)}
-                              className="px-2.5 py-1 bg-blue-700 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
-                            >
-                              Isi Jurnal Piket
-                            </button>
-                          )}
+                          {isTeacherRole &&
+                            (myPicketSchedules.some((m) => m.id === item.id) ? (
+                              <button
+                                onClick={() => openJournalModal('izin_siswa', item.period)}
+                                className="px-2.5 py-1 bg-blue-700 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                              >
+                                Isi Jurnal Piket
+                              </button>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                                Jadwal Rekan
+                              </span>
+                            ))}
                         </div>
                       </div>
                     );
@@ -1245,12 +1479,18 @@ export const PicketView: React.FC = () => {
                                   </button>
                                 </div>
                               ) : isTeacherRole ? (
-                                <button
-                                  onClick={() => openJournalModal('izin_siswa', item.period)}
-                                  className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold text-xs cursor-pointer"
-                                >
-                                  + Input Jurnal Piket
-                                </button>
+                                myPicketSchedules.some((m) => m.id === item.id) ? (
+                                  <button
+                                    onClick={() => openJournalModal('izin_siswa', item.period)}
+                                    className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold text-xs cursor-pointer"
+                                  >
+                                    + Input Jurnal Piket
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 font-medium">
+                                    Jadwal Rekan
+                                  </span>
+                                )
                               ) : (
                                 <span className="text-[11px] text-slate-400">Monitoring</span>
                               )}
@@ -1337,19 +1577,20 @@ export const PicketView: React.FC = () => {
                   </button>
                 </>
               )}
-              {visibleJournals.length > 0 && (
-                <button
-                  onClick={() => handleExportJournalsExcel(visibleJournals, 'Rekap_Jurnal_Piket')}
-                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Ekspor Excel</span>
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Filter Row */}
+          {/* Period Filter & Download Toolbar (Harian, Mingguan, Bulanan, Semua) */}
+          {renderPeriodDownloadToolbar(
+            visibleJournals,
+            isAdmin || isKepsek
+              ? 'Rekapitulasi Jurnal Piket Seluruh Guru'
+              : `Jurnal Piket Guru — ${teacherProfile.teacherName || currentUser?.name}`,
+            'Jurnal_Piket_Guru',
+            isAdmin || isKepsek ? 'Koordinator Piket / Operator' : 'Guru Piket'
+          )}
+
+          {/* Category & Search Row */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <select
               value={journalCategoryFilter}
@@ -1361,22 +1602,6 @@ export const PicketView: React.FC = () => {
               <option value="pelanggaran_siswa">Kasus Pelanggaran Siswa</option>
               <option value="kejadian_umum">Kejadian Umum Luar Kelas</option>
             </select>
-
-            <input
-              type="date"
-              value={journalDateFilter}
-              onChange={(e) => setJournalDateFilter(e.target.value)}
-              className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-
-            {journalDateFilter && (
-              <button
-                onClick={() => setJournalDateFilter('')}
-                className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg cursor-pointer"
-              >
-                Reset Tanggal
-              </button>
-            )}
 
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1531,24 +1756,21 @@ export const PicketView: React.FC = () => {
                 Seluruh laporan izin keluar/pulang cepat, sakit pulang, serta kejadian & pelanggaran siswa kelas {myWalasClassId} dari semua guru piket (lengkap dengan Hari, Tanggal, dan Jam).
               </p>
             </div>
-            {myClassPicketReports.length > 0 && (
-              <button
-                onClick={() =>
-                  handleExportJournalsExcel(myClassPicketReports, `Laporan_Piket_Kelas_${myWalasClassId}`)
-                }
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Unduh Rekap Excel</span>
-              </button>
-            )}
           </div>
 
-          {myClassPicketReports.length === 0 ? (
+          {/* Period Filter & Download Toolbar for Wali Kelas Class Picket Reports */}
+          {renderPeriodDownloadToolbar(
+            filteredWalasPicketReports,
+            `Laporan Guru Piket untuk Kelas ${myWalasClassId}`,
+            `Laporan_Piket_Kelas_${myWalasClassId}`,
+            `Wali Kelas ${myWalasClassId}`
+          )}
+
+          {filteredWalasPicketReports.length === 0 ? (
             <div className="text-center py-10 px-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
               <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto mb-2" />
               <p className="text-xs font-bold text-slate-700">
-                Belum Ada Laporan Piket untuk Siswa Kelas {myWalasClassId}
+                Belum Ada Laporan Piket untuk Siswa Kelas {myWalasClassId} pada Periode Ini
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 Apabila guru piket mencatat izin keluar/pulang atau kejadian siswa kelas {myWalasClassId}, laporannya akan langsung muncul di sini secara realtime.
@@ -1556,7 +1778,7 @@ export const PicketView: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {myClassPicketReports.map((entry) => (
+              {filteredWalasPicketReports.map((entry) => (
                 <div
                   key={entry.id}
                   className="p-4 rounded-xl border border-indigo-100 bg-indigo-50/30 space-y-2 text-xs"

@@ -603,11 +603,7 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
                           return (
                             <div
                               key={slot.id}
-                              className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
-                                picketShift
-                                  ? 'bg-amber-100/80 border-amber-400 text-amber-950'
-                                  : 'bg-amber-50/70 border-amber-200 text-amber-900'
-                              }`}
+                              className="px-3.5 py-2.5 rounded-xl border bg-amber-50/70 border-amber-200 text-amber-900 flex flex-wrap items-center justify-between gap-2 text-xs"
                             >
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="inline-flex items-center gap-1.5 font-bold">
@@ -621,28 +617,6 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
                                   <span className="text-[11px] text-amber-800/90">· {slot.note}</span>
                                 )}
                               </div>
-
-                              {picketShift && (
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-bold">
-                                    <Shield className="w-3 h-3" />
-                                    <span>Tugas Piket Anda</span>
-                                  </span>
-                                  {onNavigate && (
-                                    <button
-                                      onClick={() => {
-                                        try {
-                                          window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'jurnal');
-                                        } catch {}
-                                        onNavigate('piket');
-                                      }}
-                                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
-                                    >
-                                      Isi Jurnal Piket
-                                    </button>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           );
                         }
