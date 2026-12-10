@@ -36,6 +36,7 @@ import {
   generateGatePicketTemplate,
   exportGatePicketScheduleMaster,
   validateGatePicketImport,
+  MAX_GATE_PICKET_PER_MONTH,
   GatePicketImportValidatedRow,
   ValidationSummary,
 } from '../../utils/excel';
@@ -137,12 +138,13 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
     'replace_months'
   );
 
-  // Auto-Generate Monthly Rotation Modal (2 & 3 Petugas/Hari · 1x Sebulan)
+  // Auto-Generate Monthly Rotation Modal (2 & 3 Petugas/Hari · 1–4x Sebulan)
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
   const [genStartMonth, setGenStartMonth] = useState<string>(currentMonthKey);
   const [genMonthCount, setGenMonthCount] = useState<number>(6);
   const [genTimeRange, setGenTimeRange] = useState<string>('06.30-07.15');
   const [genIncludeSaturday, setGenIncludeSaturday] = useState<boolean>(false);
+  const [genFillAllSchoolDays, setGenFillAllSchoolDays] = useState<boolean>(true);
   const [genGroupingMode, setGenGroupingMode] = useState<GatePicketGroupingMode>('auto_fit');
 
   // Add / Edit Manual Entry Modal (Petugas 1, Petugas 2, dan opsional Petugas 3)
@@ -329,6 +331,8 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
       monthCount: genMonthCount,
       timeRange: genTimeRange.trim() || '06.30-07.15',
       includeSaturday: genIncludeSaturday,
+      fillAllSchoolDays: genFillAllSchoolDays,
+      maxPerMonth: MAX_GATE_PICKET_PER_MONTH,
       academicYear: settings.activeAcademicYear,
       semester: settings.activeSemester,
     });
@@ -343,7 +347,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
     setMonthFilter(genStartMonth);
     showToast(
       'success',
-      `Rotasi Piket Gerbang berhasil dibuat untuk ${genMonthCount} bulan (${countTwoGroups} hari x 2 petugas, ${countThreeGroups} hari x 3 petugas · 1x per bulan).`
+      `Rotasi Piket Gerbang berhasil dibuat untuk ${genMonthCount} bulan (${generated.length} hari tugas · 2 & 3 petugas · aturan 1–${MAX_GATE_PICKET_PER_MONTH}x per bulan).`
     );
   };
 
@@ -395,6 +399,8 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
       monthCount: 1,
       timeRange: sourceRows[0]?.timeRange || '06.30-07.15',
       includeSaturday: sourceRows.some((r) => r.day === 'Sabtu'),
+      fillAllSchoolDays: false,
+      maxPerMonth: MAX_GATE_PICKET_PER_MONTH,
       academicYear: settings.activeAcademicYear,
       semester: settings.activeSemester,
     });
@@ -403,7 +409,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
     setMonthFilter(nextMk);
     showToast(
       'success',
-      `Rotasi ${formatMonthKeyID(monthFilter)} berhasil disalin ke ${formatMonthKeyID(nextMk)} (${generated.length} hari tugas, urutan 2 & 3 petugas sama 1x sebulan).`
+      `Rotasi ${formatMonthKeyID(monthFilter)} berhasil disalin ke ${formatMonthKeyID(nextMk)} (${generated.length} hari tugas, aturan 1–${MAX_GATE_PICKET_PER_MONTH}x sebulan).`
     );
   };
 
@@ -505,7 +511,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
     const monthKey = formState.date.slice(0, 7);
     const dayName = getIndonesianDayName(formState.date);
 
-    // Enforce unique date & 1x/month rule across Petugas 1, 2, and optional 3
+    // Enforce unique date & 1-4x/month rule across Petugas 1, 2, and optional 3
     const othersInMonth = gatePicketSchedules.filter(
       (g) => (g.monthKey || g.date.slice(0, 7)) === monthKey && g.id !== editingItem?.id
     );
@@ -515,21 +521,34 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
       return;
     }
 
-    const candidateNorms = [norm1, norm2, ...(norm3 ? [norm3] : [])].filter(Boolean);
-    const dupTeacher = othersInMonth.find((g) => {
+    const teacherMonthCount = new Map<string, number>();
+    othersInMonth.forEach((g) => {
       const existingNorms = [
-        normalizePersonName(g.teacher1Name),
-        normalizePersonName(g.teacher2Name),
-        g.teacher3Name ? normalizePersonName(g.teacher3Name) : '',
+        normalizePersonName(g.teacher1Name) || g.teacher1Name.trim().toLowerCase(),
+        normalizePersonName(g.teacher2Name) || g.teacher2Name.trim().toLowerCase(),
+        g.teacher3Name
+          ? normalizePersonName(g.teacher3Name) || g.teacher3Name.trim().toLowerCase()
+          : '',
       ].filter(Boolean);
-      return candidateNorms.some((cn) => existingNorms.includes(cn));
+      existingNorms.forEach((en) => {
+        teacherMonthCount.set(en, (teacherMonthCount.get(en) || 0) + 1);
+      });
     });
-    if (dupTeacher) {
-      showToast(
-        'error',
-        `Salah satu petugas sudah terjadwal piket gerbang di bulan ${formatMonthKeyID(monthKey)} (${dupTeacher.date}). Aturan: 1x sebulan per guru.`
-      );
-      return;
+
+    const candidateChecks: Array<{ norm: string; label: string }> = [
+      { norm: norm1, label: name1 },
+      { norm: norm2, label: name2 },
+      ...(norm3 ? [{ norm: norm3, label: name3 }] : []),
+    ];
+    for (const cand of candidateChecks) {
+      const existingCount = teacherMonthCount.get(cand.norm) || 0;
+      if (existingCount >= MAX_GATE_PICKET_PER_MONTH) {
+        showToast(
+          'error',
+          `Guru '${cand.label}' sudah terjadwal ${existingCount} kali di bulan ${formatMonthKeyID(monthKey)}. Batas maksimal ${MAX_GATE_PICKET_PER_MONTH} kali per bulan (aturan: 1–${MAX_GATE_PICKET_PER_MONTH}x sebulan).`
+        );
+        return;
+      }
     }
 
     const payload: Omit<GatePicketScheduleItem, 'id'> = {
@@ -605,7 +624,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Jadwal Piket Gerbang Sekolah Saya (1x / Bulan)
+                  Jadwal Piket Gerbang Sekolah Saya (1–4x / Bulan)
                 </h3>
                 {myNextGateDuty?.date === todayISO && (
                   <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
@@ -678,11 +697,11 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <DoorOpen className="w-4 h-4 text-indigo-600" />
               <h3 className="text-sm font-bold text-slate-900">
-                Master Penjagaan Piket Gerbang Sekolah (2 atau 3 Petugas / Hari · 1x Sebulan)
+                Master Penjagaan Piket Gerbang Sekolah (2 atau 3 Petugas / Hari · 1–4x Sebulan)
               </h3>
             </div>
             <p className="text-xs text-slate-500 leading-relaxed max-w-3xl">
-              Setiap tanggal piket gerbang dapat diisi oleh <strong>2 orang atau 3 orang guru</strong> (kolom Petugas 3 bersifat opsional), dengan aturan setiap guru bertugas <strong>1 kali dalam sebulan</strong>. Urutan kelompok bulan pertama otomatis berulang di bulan berikutnya dan langsung tampil di akun setiap guru.
+              Setiap tanggal piket gerbang dapat diisi oleh <strong>2 orang atau 3 orang guru</strong> (kolom Petugas 3 bersifat opsional), dengan aturan setiap guru bertugas <strong>minimal 1 kali dan maksimal 4 kali dalam sebulan</strong>. Urutan kelompok bulan pertama dapat berulang di bulan berikutnya dan langsung tampil di akun setiap guru.
             </p>
           </div>
 
@@ -717,7 +736,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
               className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Generate Rotasi (2 &amp; 3 Petugas · 1x/Bulan)</span>
+              <span>Generate Rotasi (2 &amp; 3 Petugas · 1–4x/Bulan)</span>
             </button>
 
             <button
@@ -1147,7 +1166,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
         </>
       )}
 
-      {/* Modal 1: Auto-Generate Monthly Rotation (2 & 3 Guru/Hari · 1x Sebulan) */}
+      {/* Modal 1: Auto-Generate Monthly Rotation (2 & 3 Guru/Hari · 1–4x Sebulan) */}
       {isAdmin && isGenerateModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -1159,7 +1178,7 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
                     Generator Rotasi Piket Gerbang (2 &amp; 3 Petugas / Hari)
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    1x per bulan per guru · Pembagian otomatis 2 &amp; 3 petugas · Berulang sama di bulan berikutnya
+                    Minimal 1x, maksimal 4x per bulan per guru · Pembagian otomatis 2 &amp; 3 petugas · Berulang di bulan berikutnya
                   </p>
                 </div>
               </div>
@@ -1232,15 +1251,29 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={genIncludeSaturday}
-                  onChange={(e) => setGenIncludeSaturday(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                />
-                <span>Sertakan Hari Sabtu sebagai hari aktif piket gerbang (default: Senin–Jumat)</span>
-              </label>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={genFillAllSchoolDays}
+                    onChange={(e) => setGenFillAllSchoolDays(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    Isi seluruh hari kerja dalam sebulan (mengulang kelompok secara merata, maksimal 4x/bulan per guru)
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={genIncludeSaturday}
+                    onChange={(e) => setGenIncludeSaturday(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Sertakan Hari Sabtu sebagai hari aktif piket gerbang (default: Senin–Jumat)</span>
+                </label>
+              </div>
 
               <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
@@ -1465,6 +1498,10 @@ export const GatePicketTab: React.FC<GatePicketTabProps> = ({
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
+
+              <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+                Aturan frekuensi: setiap guru dapat dijadwalkan <strong>minimal 1 kali dan maksimal {MAX_GATE_PICKET_PER_MONTH} kali dalam 1 bulan</strong>.
+              </p>
             </div>
 
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">

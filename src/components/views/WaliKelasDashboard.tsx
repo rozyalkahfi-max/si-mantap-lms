@@ -470,10 +470,10 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
           <div className="flex items-start gap-2.5">
             <DoorOpen className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
             <div>
-              <h4 className="font-bold text-indigo-950">Jadwal Piket Gerbang Sekolah Saya (1x / Bulan)</h4>
+              <h4 className="font-bold text-indigo-950">Jadwal Piket Gerbang Sekolah Saya (1–4x / Bulan)</h4>
               <p className="text-indigo-800 mt-0.5">
                 {myGatePicketSchedules
-                  .slice(0, 4)
+                  .slice(0, 6)
                   .map((g) => {
                     const fmt = new Date(`${g.date}T00:00:00`).toLocaleDateString('id-ID', {
                       day: 'numeric',

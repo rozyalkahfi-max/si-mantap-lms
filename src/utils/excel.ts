@@ -1364,8 +1364,8 @@ const VALID_PICKET_DAYS: PicketDay[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jum
 /**
  * Downloads Template_Master_Piket_Terpadu.xlsx combining BOTH:
  * - Sheet 1: Jadwal Piket Guru (Nama | Hari | Jam Ke | Pukul)
- * - Sheet 2: Piket Gerbang Sekolah (Tanggal | Hari | Petugas 1 | Petugas 2 | Waktu | Keterangan)
- * - Sheet 3: Referensi & Panduan (Bell schedule + 2-guru/hari 1x/bulan rotation rules)
+ * - Sheet 2: Piket Gerbang Sekolah (Tanggal | Hari | Petugas 1 | Petugas 2 | Petugas 3 (Opsional) | Waktu | Keterangan)
+ * - Sheet 3: Referensi & Panduan (Bell schedule + 2–3 petugas/hari, 1–4x/bulan rules)
  */
 export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
   const activeTeachers = sampleTeachers.filter((t) => t.status === 'Aktif' && t.name);
@@ -1438,7 +1438,7 @@ export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
     ['SHEET 1: Jadwal Piket Guru', 'Kolom: Nama | Hari | Jam Ke | Pukul (sesuai Master Guru agar sinkron otomatis)'],
     ['SHEET 2: Piket Gerbang Sekolah', 'Kolom: Tanggal | Hari | Petugas 1 | Petugas 2 | Petugas 3 (Opsional) | Waktu | Keterangan'],
     ['ATURAN PIKET GERBANG (2-3 ORANG)', '1 hari boleh diisi 2 petugas (kosongkan Petugas 3) ATAU 3 petugas (isi Petugas 1, 2, dan 3).'],
-    ['ATURAN ROTASI BULANAN', 'Setiap guru hanya mendapat 1x jadwal piket gerbang per bulan. Kelompok #1 bulan Januari otomatis berulang di Februari, dst.'],
+    ['ATURAN FREKUENSI BULANAN (1-4x)', 'Setiap guru dijadwalkan minimal 1 kali dan maksimal 4 kali piket gerbang dalam 1 bulan. Urutan kelompok dapat berulang di bulan berikutnya.'],
     [''],
     ['REFERENSI JAM PELAJARAN & ISTIRAHAT SEKOLAH'],
     ['Hari', 'Jam Ke', 'Pukul', 'Keterangan'],
@@ -1823,10 +1823,12 @@ export function exportGatePicketScheduleMaster(
   downloadWorkbook(wb, `Master_Piket_Gerbang_Sekolah${suffix}.xlsx`);
 }
 
+export const MAX_GATE_PICKET_PER_MONTH = 4;
+
 /**
  * Validates Excel rows for Master Jadwal Piket Gerbang Sekolah import.
  * Supports 2 OR 3 distinct teachers per date (Petugas 1, Petugas 2, optional Petugas 3)
- * and enforces max 1x per month per teacher.
+ * and enforces min 1x and max 4x per month per teacher.
  */
 export function validateGatePicketImport(
   rawRows: Record<string, any>[],
@@ -1834,7 +1836,7 @@ export function validateGatePicketImport(
 ): ValidationSummary<GatePicketImportValidatedRow> {
   const items: ValidationItemResult<GatePicketImportValidatedRow>[] = [];
   const seenDates = new Set<string>();
-  const teacherMonthSeen = new Set<string>(); // `${monthKey}::${normTeacherName}`
+  const teacherMonthCount = new Map<string, number>(); // `${monthKey}::${normTeacherName}` -> count (max 4)
   const monthSlotCounter: Record<string, number> = {};
 
   let validCount = 0;
@@ -1927,26 +1929,38 @@ export function validateGatePicketImport(
       }
     }
 
-    const checkMonthUniqueness = (normVal: string, labelName: string) => {
+    const checkMonthQuota = (normVal: string, labelName: string) => {
       if (!monthKey || !normVal) return;
       const k = `${monthKey}::${normVal}`;
-      if (teacherMonthSeen.has(k)) {
-        errors.push(`Guru '${labelName}' tercatat lebih dari 1 kali pada bulan ${monthKey} (aturan: 1x sebulan)`);
+      const existingCount = teacherMonthCount.get(k) || 0;
+      if (existingCount >= MAX_GATE_PICKET_PER_MONTH) {
+        errors.push(
+          `Guru '${labelName}' melebihi batas maksimal ${MAX_GATE_PICKET_PER_MONTH} kali pada bulan ${monthKey} (aturan: 1–${MAX_GATE_PICKET_PER_MONTH}x sebulan)`
+        );
         isDuplicate = true;
       }
     };
 
-    checkMonthUniqueness(norm1, name1);
-    checkMonthUniqueness(norm2, name2);
-    if (norm3) checkMonthUniqueness(norm3, name3);
+    checkMonthQuota(norm1, name1);
+    checkMonthQuota(norm2, name2);
+    if (norm3) checkMonthQuota(norm3, name3);
 
     const isValid = errors.length === 0;
     if (isValid) {
       validCount++;
       monthSlotCounter[monthKey] = (monthSlotCounter[monthKey] || 0) + 1;
-      if (monthKey && norm1) teacherMonthSeen.add(`${monthKey}::${norm1}`);
-      if (monthKey && norm2) teacherMonthSeen.add(`${monthKey}::${norm2}`);
-      if (monthKey && norm3) teacherMonthSeen.add(`${monthKey}::${norm3}`);
+      if (monthKey && norm1) {
+        const k1 = `${monthKey}::${norm1}`;
+        teacherMonthCount.set(k1, (teacherMonthCount.get(k1) || 0) + 1);
+      }
+      if (monthKey && norm2) {
+        const k2 = `${monthKey}::${norm2}`;
+        teacherMonthCount.set(k2, (teacherMonthCount.get(k2) || 0) + 1);
+      }
+      if (monthKey && norm3) {
+        const k3 = `${monthKey}::${norm3}`;
+        teacherMonthCount.set(k3, (teacherMonthCount.get(k3) || 0) + 1);
+      }
     } else {
       invalidCount++;
     }

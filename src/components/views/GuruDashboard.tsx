@@ -566,13 +566,13 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
           </div>
         )}
 
-        {/* Synced Piket Gerbang Sekolah Strip (2 Guru / Hari · 1x Sebulan) */}
+        {/* Synced Piket Gerbang Sekolah Strip (2–3 Guru / Hari · 1–4x Sebulan) */}
         <div className="pt-4 border-t border-amber-100 space-y-2.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <DoorOpen className="w-4 h-4 text-indigo-600 shrink-0" />
               <h4 className="text-xs font-bold text-slate-900">
-                Jadwal Piket Gerbang Sekolah Saya (1x / Bulan)
+                Jadwal Piket Gerbang Sekolah Saya (1–4x / Bulan)
               </h4>
             </div>
             <button
@@ -595,7 +595,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {myGatePicketSchedules.slice(0, 6).map((gp) => {
+              {myGatePicketSchedules.slice(0, 8).map((gp) => {
                 const isToday = gp.date === todayDateStr;
                 const formatted = new Date(`${gp.date}T00:00:00`).toLocaleDateString('id-ID', {
                   day: 'numeric',

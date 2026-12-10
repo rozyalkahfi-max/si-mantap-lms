@@ -319,7 +319,7 @@ export function getTeacherPicketJournals(
 }
 
 /**
- * Strictly filters Jadwal Piket Gerbang Sekolah (2 atau 3 guru/hari, 1x per bulan) for the logged-in teacher.
+ * Strictly filters Jadwal Piket Gerbang Sekolah (2 atau 3 guru/hari, 1–4x per bulan) for the logged-in teacher.
  * Matches if the teacher is assigned as Petugas 1, Petugas 2, OR Petugas 3.
  */
 export function getTeacherGatePicketSchedules(
@@ -553,8 +553,9 @@ export function buildGatePicketGroups(
 }
 
 /**
- * Generates a monthly 2-or-3-teacher-per-day gate picket schedule where each group serves ONCE per month,
- * and the exact same ordered groups repeat in the following months (e.g. Group #1 in Jan -> Group #1 in Feb).
+ * Generates a monthly 2-or-3-teacher-per-day gate picket schedule (min 1x, max 4x per month per teacher).
+ * When fillAllSchoolDays is true and group count < school days in a month, groups cycle evenly across the
+ * remaining school days of that month without exceeding maxPerMonth (default 4) per teacher.
  */
 export function generateMonthlyGatePicketRotation(params: {
   pairs: Array<{
@@ -567,6 +568,8 @@ export function generateMonthlyGatePicketRotation(params: {
   monthCount: number; // e.g. 1..12
   timeRange?: string;
   includeSaturday?: boolean;
+  fillAllSchoolDays?: boolean;
+  maxPerMonth?: number; // default 4 (aturan: min 1x, maks 4x sebulan)
   academicYear?: string;
   semester?: 'Ganjil' | 'Genap';
 }): Omit<GatePicketScheduleItem, 'id'>[] {
@@ -576,6 +579,8 @@ export function generateMonthlyGatePicketRotation(params: {
     monthCount,
     timeRange = '06.30-07.15',
     includeSaturday = false,
+    fillAllSchoolDays = false,
+    maxPerMonth = 4,
     academicYear,
     semester,
   } = params;
@@ -583,23 +588,45 @@ export function generateMonthlyGatePicketRotation(params: {
   const [startYear, startMonth] = startMonthKey.split('-').map(Number);
   if (!startYear || !startMonth || pairs.length === 0) return [];
 
+  const cap = Math.max(1, Math.min(4, maxPerMonth));
   const output: Omit<GatePicketScheduleItem, 'id'>[] = [];
 
   for (let offset = 0; offset < Math.max(1, Math.min(12, monthCount)); offset++) {
     const d = new Date(startYear, startMonth - 1 + offset, 1);
     const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const schoolDays = getSchoolDaysInMonth(mKey, includeSaturday);
+    const teacherCounts = new Map<string, number>();
 
-    // Group #1 gets school day #1 of the month, Group #2 gets school day #2, etc. (strictly 1x per month)
-    pairs.forEach((group, idx) => {
-      if (idx >= schoolDays.length) return;
-      const dateStr = schoolDays[idx];
+    const totalDaysToAssign = fillAllSchoolDays
+      ? schoolDays.length
+      : Math.min(pairs.length, schoolDays.length);
+
+    let assignedCount = 0;
+    for (let dayIdx = 0; dayIdx < totalDaysToAssign; dayIdx++) {
+      const group = pairs[dayIdx % pairs.length];
       const hasThird = Boolean(group.teacher3?.name?.trim());
+      const keys = [
+        normalizePersonName(group.teacher1.name) || group.teacher1.name.toLowerCase(),
+        normalizePersonName(group.teacher2.name) || group.teacher2.name.toLowerCase(),
+        ...(hasThird && group.teacher3
+          ? [normalizePersonName(group.teacher3.name) || group.teacher3.name.toLowerCase()]
+          : []),
+      ];
+
+      // Respect maxPerMonth cap (max 4x per month per teacher)
+      if (keys.some((k) => (teacherCounts.get(k) || 0) >= cap)) {
+        continue;
+      }
+
+      const dateStr = schoolDays[dayIdx];
+      keys.forEach((k) => teacherCounts.set(k, (teacherCounts.get(k) || 0) + 1));
+      assignedCount++;
+
       output.push({
         date: dateStr,
         day: getIndonesianDayName(dateStr),
         monthKey: mKey,
-        slotOrder: idx + 1,
+        slotOrder: assignedCount,
         timeRange,
         teacher1Id: group.teacher1.id,
         teacher1Code: group.teacher1.code,
@@ -619,7 +646,7 @@ export function generateMonthlyGatePicketRotation(params: {
         academicYear,
         semester,
       });
-    });
+    }
   }
 
   return output;
