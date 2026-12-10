@@ -318,7 +318,18 @@ export async function parseUnifiedPicketExcelFile(
           const looksLikeGate =
             lowerName.includes('gerbang') ||
             headerKeys.some((k) =>
-              ['petugas1', 'petugas2', 'guru1', 'guru2', 'nama1', 'nama2'].includes(k)
+              [
+                'petugas1',
+                'petugas2',
+                'petugas3',
+                'petugas3opsional',
+                'guru1',
+                'guru2',
+                'guru3',
+                'nama1',
+                'nama2',
+                'nama3',
+              ].includes(k)
             );
 
           const looksLikePicket =
@@ -1387,26 +1398,37 @@ export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
   const wsPicket = XLSX.utils.aoa_to_sheet([headers, ...seninRows, ...selasaRows, ...jumatRows]);
   wsPicket['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 14 }, { wch: 16 }];
 
-  // Sheet 2: Piket Gerbang Sekolah (2 Guru/Hari · 1x Sebulan · Rotasi Jan -> Feb)
-  const gateHeaders = ['Tanggal', 'Hari', 'Petugas 1', 'Petugas 2', 'Waktu', 'Keterangan'];
+  // Sheet 2: Piket Gerbang Sekolah (2 atau 3 Guru/Hari · 1x Sebulan · Rotasi Jan -> Feb)
+  const gateHeaders = [
+    'Tanggal',
+    'Hari',
+    'Petugas 1',
+    'Petugas 2',
+    'Petugas 3 (Opsional)',
+    'Waktu',
+    'Keterangan',
+  ];
   const g = (idx: number, fallback: string) => sampleNames[idx] || fallback;
   const year = new Date().getFullYear();
   const gateSampleRows = [
-    [`${year}-01-05`, 'Senin', g(0, 'Nama Guru 1'), g(1, 'Nama Guru 2'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #1 · Jan)'],
-    [`${year}-01-06`, 'Selasa', g(2, 'Nama Guru 3'), g(3, 'Nama Guru 4'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #2 · Jan)'],
-    [`${year}-01-07`, 'Rabu', g(4, 'Nama Guru 5'), g(5, 'Nama Guru 6'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #3 · Jan)'],
-    [`${year}-02-02`, 'Senin', g(0, 'Nama Guru 1'), g(1, 'Nama Guru 2'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #1 · Feb)'],
-    [`${year}-02-03`, 'Selasa', g(2, 'Nama Guru 3'), g(3, 'Nama Guru 4'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #2 · Feb)'],
-    [`${year}-02-04`, 'Rabu', g(4, 'Nama Guru 5'), g(5, 'Nama Guru 6'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #3 · Feb)'],
+    [`${year}-01-05`, 'Senin', g(0, 'Nama Guru 1'), g(1, 'Nama Guru 2'), '', '06.30-07.15', 'Piket Gerbang Utama (2 Petugas · Kelompok #1 · Jan)'],
+    [`${year}-01-06`, 'Selasa', g(2, 'Nama Guru 3'), g(3, 'Nama Guru 4'), g(4, 'Nama Guru 5'), '06.30-07.15', 'Piket Gerbang Utama (3 Petugas · Kelompok #2 · Jan)'],
+    [`${year}-01-07`, 'Rabu', g(5, 'Nama Guru 6'), g(6, 'Nama Guru 7'), '', '06.30-07.15', 'Piket Gerbang Utama (2 Petugas · Kelompok #3 · Jan)'],
+    [`${year}-01-08`, 'Kamis', g(7, 'Nama Guru 8'), g(8, 'Nama Guru 9'), g(9, 'Nama Guru 10'), '06.30-07.15', 'Piket Gerbang Utama (3 Petugas · Kelompok #4 · Jan)'],
+    [`${year}-02-02`, 'Senin', g(0, 'Nama Guru 1'), g(1, 'Nama Guru 2'), '', '06.30-07.15', 'Piket Gerbang Utama (2 Petugas · Kelompok #1 · Feb)'],
+    [`${year}-02-03`, 'Selasa', g(2, 'Nama Guru 3'), g(3, 'Nama Guru 4'), g(4, 'Nama Guru 5'), '06.30-07.15', 'Piket Gerbang Utama (3 Petugas · Kelompok #2 · Feb)'],
+    [`${year}-02-04`, 'Rabu', g(5, 'Nama Guru 6'), g(6, 'Nama Guru 7'), '', '06.30-07.15', 'Piket Gerbang Utama (2 Petugas · Kelompok #3 · Feb)'],
+    [`${year}-02-05`, 'Kamis', g(7, 'Nama Guru 8'), g(8, 'Nama Guru 9'), g(9, 'Nama Guru 10'), '06.30-07.15', 'Piket Gerbang Utama (3 Petugas · Kelompok #4 · Feb)'],
   ];
   const wsGate = XLSX.utils.aoa_to_sheet([gateHeaders, ...gateSampleRows]);
   wsGate['!cols'] = [
     { wch: 14 },
     { wch: 12 },
-    { wch: 30 },
-    { wch: 30 },
+    { wch: 28 },
+    { wch: 28 },
+    { wch: 28 },
     { wch: 15 },
-    { wch: 38 },
+    { wch: 44 },
   ];
 
   // Sheet 3: Referensi Jam Sekolah & Panduan Terpadu
@@ -1414,8 +1436,9 @@ export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
     ['PANDUAN TEMPLATE MASTER PIKET TERPADU (JADWAL PIKET GURU + PIKET GERBANG SEKOLAH)'],
     [''],
     ['SHEET 1: Jadwal Piket Guru', 'Kolom: Nama | Hari | Jam Ke | Pukul (sesuai Master Guru agar sinkron otomatis)'],
-    ['SHEET 2: Piket Gerbang Sekolah', 'Kolom: Tanggal | Hari | Petugas 1 | Petugas 2 | Waktu | Keterangan'],
-    ['ATURAN PIKET GERBANG', '2 orang guru per hari, 1x per bulan. Pasangan #1 bulan Januari otomatis berulang di Februari, dst.'],
+    ['SHEET 2: Piket Gerbang Sekolah', 'Kolom: Tanggal | Hari | Petugas 1 | Petugas 2 | Petugas 3 (Opsional) | Waktu | Keterangan'],
+    ['ATURAN PIKET GERBANG (2-3 ORANG)', '1 hari boleh diisi 2 petugas (kosongkan Petugas 3) ATAU 3 petugas (isi Petugas 1, 2, dan 3).'],
+    ['ATURAN ROTASI BULANAN', 'Setiap guru hanya mendapat 1x jadwal piket gerbang per bulan. Kelompok #1 bulan Januari otomatis berulang di Februari, dst.'],
     [''],
     ['REFERENSI JAM PELAJARAN & ISTIRAHAT SEKOLAH'],
     ['Hari', 'Jam Ke', 'Pukul', 'Keterangan'],
@@ -1439,7 +1462,7 @@ export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
     ]),
   ];
   const wsRef = XLSX.utils.aoa_to_sheet(refRows);
-  wsRef['!cols'] = [{ wch: 30 }, { wch: 24 }, { wch: 20 }, { wch: 48 }];
+  wsRef['!cols'] = [{ wch: 32 }, { wch: 24 }, { wch: 20 }, { wch: 52 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsPicket, 'Jadwal Piket Guru');
@@ -1451,7 +1474,7 @@ export function generatePicketScheduleTemplate(sampleTeachers: Teacher[] = []) {
 /**
  * Exports current Master Jadwal Piket Guru AND Piket Gerbang Sekolah into a single unified workbook:
  * - Sheet 1: Jadwal Piket Guru (Nama | Hari | Jam Ke | Pukul)
- * - Sheet 2: Piket Gerbang Sekolah (Tanggal | Hari | Petugas 1 | Petugas 2 | Waktu | Keterangan)
+ * - Sheet 2: Piket Gerbang Sekolah (Tanggal | Hari | Petugas 1 | Petugas 2 | Petugas 3 (Opsional) | Waktu | Keterangan)
  */
 export function exportPicketScheduleMaster(
   picketSchedules: PicketScheduleItem[],
@@ -1481,25 +1504,35 @@ export function exportPicketScheduleMaster(
   const wsPicket = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   wsPicket['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 14 }, { wch: 16 }];
 
-  // Sheet 2: Piket Gerbang Sekolah
-  const gateHeaders = ['Tanggal', 'Hari', 'Petugas 1', 'Petugas 2', 'Waktu', 'Keterangan'];
+  // Sheet 2: Piket Gerbang Sekolah (2 atau 3 Petugas)
+  const gateHeaders = [
+    'Tanggal',
+    'Hari',
+    'Petugas 1',
+    'Petugas 2',
+    'Petugas 3 (Opsional)',
+    'Waktu',
+    'Keterangan',
+  ];
   const sortedGate = [...gateSchedules].sort((a, b) => a.date.localeCompare(b.date));
   const gateRows = sortedGate.map((g) => [
     g.date,
     g.day,
     g.teacher1Name,
     g.teacher2Name,
+    g.teacher3Name || '',
     g.timeRange || '06.30-07.15',
-    g.notes || 'Penjagaan Piket Gerbang Sekolah',
+    g.notes || `Penjagaan Piket Gerbang Sekolah (${g.teacher3Name ? '3 Petugas' : '2 Petugas'})`,
   ]);
   const wsGate = XLSX.utils.aoa_to_sheet([gateHeaders, ...gateRows]);
   wsGate['!cols'] = [
     { wch: 14 },
     { wch: 12 },
-    { wch: 30 },
-    { wch: 30 },
+    { wch: 28 },
+    { wch: 28 },
+    { wch: 28 },
     { wch: 15 },
-    { wch: 36 },
+    { wch: 40 },
   ];
 
   const wb = XLSX.utils.book_new();
@@ -1660,7 +1693,7 @@ export function validatePicketScheduleImport(
   };
 }
 
-// ==================== MASTER JADWAL PIKET GERBANG SEKOLAH (2 GURU / HARI · 1x SEBULAN) ====================
+// ==================== MASTER JADWAL PIKET GERBANG SEKOLAH (2 ATAU 3 GURU / HARI · 1x SEBULAN) ====================
 
 export interface GatePicketImportValidatedRow {
   date: string; // YYYY-MM-DD
@@ -1676,9 +1709,14 @@ export interface GatePicketImportValidatedRow {
   teacher2Code?: string;
   teacher2Username?: string;
   teacher2Name: string;
+  teacher3Id?: string;
+  teacher3Code?: string;
+  teacher3Username?: string;
+  teacher3Name?: string;
   notes?: string;
   matchedMaster1: boolean;
   matchedMaster2: boolean;
+  matchedMaster3: boolean;
 }
 
 /**
@@ -1735,101 +1773,60 @@ const parseExcelDateToISO = (raw: unknown): string => {
 };
 
 /**
- * Generates Template_Master_Piket_Gerbang.xlsx
- * Columns: Tanggal | Hari | Petugas 1 | Petugas 2 | Waktu | Keterangan
- * Demonstrates the exact 2-teacher-per-day, 1x-per-month rotation (Pair #1 in Jan repeats in Feb).
+ * Generates Template_Master_Piket_Gerbang_Sekolah.xlsx (delegates to unified columns with Petugas 1, 2, 3 Opsional)
  */
 export function generateGatePicketTemplate(existingTeachers: Teacher[] = []) {
-  const headers = ['Tanggal', 'Hari', 'Petugas 1', 'Petugas 2', 'Waktu', 'Keterangan'];
-
-  const activeNames = existingTeachers
-    .filter((t) => t.status === 'Aktif' && t.name)
-    .map((t) => t.name);
-
-  const g = (idx: number, fallback: string) => activeNames[idx] || fallback;
-
-  const year = new Date().getFullYear();
-  const sampleRows = [
-    [`${year}-01-05`, 'Senin', g(0, 'Nama Guru 1'), g(1, 'Nama Guru 2'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #1 · Jan)'],
-    [`${year}-01-06`, 'Selasa', g(2, 'Nama Guru 3'), g(3, 'Nama Guru 4'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #2 · Jan)'],
-    [`${year}-01-07`, 'Rabu', g(4, 'Nama Guru 5'), g(5, 'Nama Guru 6'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #3 · Jan)'],
-    [`${year}-02-02`, 'Senin', g(0, 'Nama Guru 1'), g(1, 'Nama Guru 2'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #1 · Feb)'],
-    [`${year}-02-03`, 'Selasa', g(2, 'Nama Guru 3'), g(3, 'Nama Guru 4'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #2 · Feb)'],
-    [`${year}-02-04`, 'Rabu', g(4, 'Nama Guru 5'), g(5, 'Nama Guru 6'), '06.30-07.15', 'Piket Gerbang Utama (Pasangan #3 · Feb)'],
-  ];
-
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-  ws['!cols'] = [
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 30 },
-    { wch: 30 },
-    { wch: 15 },
-    { wch: 38 },
-  ];
-
-  const guideRows = [
-    ['PANDUAN PENGISIAN MASTER PIKET GERBANG SEKOLAH'],
-    [''],
-    ['Urutan Kolom', 'Keterangan'],
-    ['1. Tanggal', 'Format YYYY-MM-DD (contoh: 2026-01-05) atau DD/MM/YYYY (05/01/2026)'],
-    ['2. Hari', 'Boleh diisi (Senin–Sabtu) atau dikosongkan karena otomatis dihitung dari Tanggal'],
-    ['3. Petugas 1', 'Nama lengkap Guru Petugas Gerbang ke-1 (sesuaikan dengan Master Guru agar sinkron otomatis)'],
-    ['4. Petugas 2', 'Nama lengkap Guru Petugas Gerbang ke-2 (berpasangan 2 orang per hari)'],
-    ['5. Waktu', 'Rentang jam piket gerbang pagi (default 06.30-07.15)'],
-    ['6. Keterangan', 'Opsional, misal: Gerbang Utama / Pos Depan'],
-    [''],
-    ['ATURAN ROTASI BULANAN (1x SEBULAN):'],
-    ['- Setiap 1 hari piket gerbang dijaga oleh 2 orang guru.'],
-    ['- Dalam satu bulan, setiap guru hanya mendapat 1 kali jadwal piket gerbang.'],
-    ['- Pasangan pertama di bulan Januari akan kembali piket di awal bulan Februari, dst.'],
-  ];
-  const wsGuide = XLSX.utils.aoa_to_sheet(guideRows);
-  wsGuide['!cols'] = [{ wch: 24 }, { wch: 76 }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Master Piket Gerbang');
-  XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan Format');
-  downloadWorkbook(wb, 'Template_Master_Piket_Gerbang_Sekolah.xlsx');
+  generatePicketScheduleTemplate(existingTeachers);
 }
 
 /**
- * Exports current Master Jadwal Piket Gerbang Sekolah to Excel (.xlsx)
+ * Exports current Master Jadwal Piket Gerbang Sekolah to Excel (.xlsx) with 2–3 officer columns.
  */
 export function exportGatePicketScheduleMaster(
   gateSchedules: GatePicketScheduleItem[],
   monthLabel?: string
 ) {
-  const headers = ['Tanggal', 'Hari', 'Petugas 1', 'Petugas 2', 'Waktu', 'Keterangan'];
+  const headers = [
+    'Tanggal',
+    'Hari',
+    'Petugas 1',
+    'Petugas 2',
+    'Petugas 3 (Opsional)',
+    'Waktu',
+    'Keterangan',
+  ];
   const sorted = [...gateSchedules].sort((a, b) => a.date.localeCompare(b.date));
   const rows = sorted.map((g) => [
     g.date,
     g.day,
     g.teacher1Name,
     g.teacher2Name,
+    g.teacher3Name || '',
     g.timeRange || '06.30-07.15',
-    g.notes || 'Penjagaan Piket Gerbang Sekolah',
+    g.notes || `Penjagaan Piket Gerbang Sekolah (${g.teacher3Name ? '3 Petugas' : '2 Petugas'})`,
   ]);
 
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws['!cols'] = [
     { wch: 14 },
     { wch: 12 },
-    { wch: 30 },
-    { wch: 30 },
+    { wch: 28 },
+    { wch: 28 },
+    { wch: 28 },
     { wch: 15 },
-    { wch: 36 },
+    { wch: 40 },
   ];
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Master Piket Gerbang');
+  XLSX.utils.book_append_sheet(wb, ws, 'Piket Gerbang Sekolah');
   const suffix = monthLabel ? `_${monthLabel}` : `_${new Date().toISOString().slice(0, 10)}`;
   downloadWorkbook(wb, `Master_Piket_Gerbang_Sekolah${suffix}.xlsx`);
 }
 
 /**
  * Validates Excel rows for Master Jadwal Piket Gerbang Sekolah import.
- * Enforces 2 teachers per date and warns/flags if the same teacher appears more than once in the same month.
+ * Supports 2 OR 3 distinct teachers per date (Petugas 1, Petugas 2, optional Petugas 3)
+ * and enforces max 1x per month per teacher.
  */
 export function validateGatePicketImport(
   rawRows: Record<string, any>[],
@@ -1869,6 +1866,17 @@ export function validateGatePicketImport(
     const rawT2 = String(
       findFieldValue(row, ['petugas 2', 'petugas_2', 'guru 2', 'guru_2', 'nama 2', 'petugas kedua']) || ''
     ).trim();
+    const rawT3 = String(
+      findFieldValue(row, [
+        'petugas 3',
+        'petugas 3 (opsional)',
+        'petugas_3',
+        'guru 3',
+        'guru_3',
+        'nama 3',
+        'petugas ketiga',
+      ]) || ''
+    ).trim();
     const rawTime = String(
       findFieldValue(row, ['waktu', 'pukul', 'jam', 'jam piket']) || '06.30-07.15'
     ).trim();
@@ -1892,13 +1900,19 @@ export function validateGatePicketImport(
 
     const matched1 = findTeacher(rawT1);
     const matched2 = findTeacher(rawT2);
+    const matched3 = rawT3 ? findTeacher(rawT3) : undefined;
     const name1 = matched1?.name || rawT1;
     const name2 = matched2?.name || rawT2;
+    const name3 = rawT3 ? matched3?.name || rawT3 : '';
     const norm1 = normalizePersonName(name1) || name1.toLowerCase();
     const norm2 = normalizePersonName(name2) || name2.toLowerCase();
+    const norm3 = name3 ? normalizePersonName(name3) || name3.toLowerCase() : '';
 
     if (norm1 && norm2 && norm1 === norm2) {
       errors.push('Petugas 1 dan Petugas 2 tidak boleh orang yang sama');
+    }
+    if (norm3 && ((norm1 && norm3 === norm1) || (norm2 && norm3 === norm2))) {
+      errors.push('Petugas 3 tidak boleh sama dengan Petugas 1 atau Petugas 2');
     }
 
     const monthKey = dateISO ? dateISO.slice(0, 7) : '';
@@ -1913,30 +1927,26 @@ export function validateGatePicketImport(
       }
     }
 
-    if (monthKey && norm1) {
-      const k1 = `${monthKey}::${norm1}`;
-      if (teacherMonthSeen.has(k1)) {
-        errors.push(`Guru '${name1}' tercatat lebih dari 1 kali pada bulan ${monthKey} (aturan: 1x sebulan)`);
+    const checkMonthUniqueness = (normVal: string, labelName: string) => {
+      if (!monthKey || !normVal) return;
+      const k = `${monthKey}::${normVal}`;
+      if (teacherMonthSeen.has(k)) {
+        errors.push(`Guru '${labelName}' tercatat lebih dari 1 kali pada bulan ${monthKey} (aturan: 1x sebulan)`);
         isDuplicate = true;
-      } else if (errors.length === 0) {
-        teacherMonthSeen.add(k1);
       }
-    }
+    };
 
-    if (monthKey && norm2) {
-      const k2 = `${monthKey}::${norm2}`;
-      if (teacherMonthSeen.has(k2)) {
-        errors.push(`Guru '${name2}' tercatat lebih dari 1 kali pada bulan ${monthKey} (aturan: 1x sebulan)`);
-        isDuplicate = true;
-      } else if (errors.length === 0) {
-        teacherMonthSeen.add(k2);
-      }
-    }
+    checkMonthUniqueness(norm1, name1);
+    checkMonthUniqueness(norm2, name2);
+    if (norm3) checkMonthUniqueness(norm3, name3);
 
     const isValid = errors.length === 0;
     if (isValid) {
       validCount++;
       monthSlotCounter[monthKey] = (monthSlotCounter[monthKey] || 0) + 1;
+      if (monthKey && norm1) teacherMonthSeen.add(`${monthKey}::${norm1}`);
+      if (monthKey && norm2) teacherMonthSeen.add(`${monthKey}::${norm2}`);
+      if (monthKey && norm3) teacherMonthSeen.add(`${monthKey}::${norm3}`);
     } else {
       invalidCount++;
     }
@@ -1958,9 +1968,16 @@ export function validateGatePicketImport(
         teacher2Code: matched2?.teacherCode,
         teacher2Username: matched2?.username,
         teacher2Name: name2,
-        notes: rawNotes || 'Penjagaan Piket Gerbang Sekolah (Pagi)',
+        teacher3Id: name3 ? matched3?.id : undefined,
+        teacher3Code: name3 ? matched3?.teacherCode : undefined,
+        teacher3Username: name3 ? matched3?.username : undefined,
+        teacher3Name: name3 || undefined,
+        notes:
+          rawNotes ||
+          `Penjagaan Piket Gerbang Sekolah (${name3 ? '3 Petugas' : '2 Petugas'})`,
         matchedMaster1: Boolean(matched1),
         matchedMaster2: Boolean(matched2),
+        matchedMaster3: name3 ? Boolean(matched3) : true,
       },
       isValid,
       errors,

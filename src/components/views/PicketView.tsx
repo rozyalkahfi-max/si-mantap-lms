@@ -459,6 +459,10 @@ export const PicketView: React.FC = () => {
         teacher2Code: item.data.teacher2Code,
         teacher2Username: item.data.teacher2Username,
         teacher2Name: item.data.teacher2Name,
+        teacher3Id: item.data.teacher3Id,
+        teacher3Code: item.data.teacher3Code,
+        teacher3Username: item.data.teacher3Username,
+        teacher3Name: item.data.teacher3Name,
         notes: item.data.notes,
         academicYear: settings.activeAcademicYear,
         semester: settings.activeSemester,
@@ -2229,51 +2233,71 @@ export const PicketView: React.FC = () => {
                   ))}
 
                 {activeTabKey === 'gate' &&
-                  importPreview.gate?.items.map((row) => (
-                    <div
-                      key={`g_${row.rowNumber}`}
-                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                        row.isValid
-                          ? 'bg-white border-slate-200'
-                          : 'bg-rose-50/70 border-rose-200'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-slate-400">Baris #{row.rowNumber}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono font-bold text-[10px]">
-                            {row.data.date || '-'} ({row.data.day})
-                          </span>
-                          <span className="font-bold text-slate-900">
-                            {row.data.teacher1Name || '-'} &amp; {row.data.teacher2Name || '-'}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
-                            {row.data.timeRange}
-                          </span>
+                  importPreview.gate?.items.map((row) => {
+                    const hasThird = Boolean(row.data.teacher3Name);
+                    const allSynced =
+                      row.data.matchedMaster1 &&
+                      row.data.matchedMaster2 &&
+                      (!hasThird || row.data.matchedMaster3);
+                    return (
+                      <div
+                        key={`g_${row.rowNumber}`}
+                        className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                          row.isValid
+                            ? 'bg-white border-slate-200'
+                            : 'bg-rose-50/70 border-rose-200'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] text-slate-400">
+                              Baris #{row.rowNumber}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono font-bold text-[10px]">
+                              {row.data.date || '-'} ({row.data.day})
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
+                                hasThird
+                                  ? 'bg-purple-100 text-purple-800'
+                                  : 'bg-blue-100 text-blue-800'
+                              }`}
+                            >
+                              {hasThird ? '3 Petugas' : '2 Petugas'}
+                            </span>
+                            <span className="font-bold text-slate-900">
+                              {[row.data.teacher1Name, row.data.teacher2Name, row.data.teacher3Name]
+                                .filter(Boolean)
+                                .join(' · ') || '-'}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
+                              {row.data.timeRange}
+                            </span>
+                          </div>
+                          {!row.isValid && (
+                            <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
+                          )}
                         </div>
-                        {!row.isValid && (
-                          <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
-                        )}
-                      </div>
-                      <div className="shrink-0">
-                        {row.isValid ? (
-                          row.data.matchedMaster1 && row.data.matchedMaster2 ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                              ✓ 2 Petugas Tersinkron
-                            </span>
+                        <div className="shrink-0">
+                          {row.isValid ? (
+                            allSynced ? (
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                ✓ {hasThird ? '3/3' : '2/2'} Petugas Tersinkron
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                                Sebagian Belum di Master
+                              </span>
+                            )
                           ) : (
-                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
-                              Sebagian Belum di Master
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                              Dilewati
                             </span>
-                          )
-                        ) : (
-                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
-                            Dilewati
-                          </span>
-                        )}
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
               </div>
 
               <div className="p-4 border-t border-slate-100 flex items-center justify-between gap-2">

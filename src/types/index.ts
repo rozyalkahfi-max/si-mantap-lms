@@ -137,16 +137,20 @@ export interface GatePicketScheduleItem {
   date: string; // YYYY-MM-DD (Tanggal piket gerbang aktual)
   day: PicketDay; // Hari otomatis dari tanggal
   monthKey: string; // YYYY-MM (contoh: '2026-01')
-  slotOrder?: number; // Urutan pasangan dalam bulan (1, 2, 3, ...)
+  slotOrder?: number; // Urutan kelompok dalam bulan (1, 2, 3, ...)
   timeRange?: string; // Jam tugas gerbang (default '06.30-07.15')
   teacher1Id?: string;
   teacher1Code?: string;
   teacher1Username?: string;
-  teacher1Name: string; // Petugas 1
+  teacher1Name: string; // Petugas 1 (Wajib)
   teacher2Id?: string;
   teacher2Code?: string;
   teacher2Username?: string;
-  teacher2Name: string; // Petugas 2
+  teacher2Name: string; // Petugas 2 (Wajib)
+  teacher3Id?: string;
+  teacher3Code?: string;
+  teacher3Username?: string;
+  teacher3Name?: string; // Petugas 3 (Opsional — untuk hari dengan 3 petugas)
   notes?: string;
   academicYear?: string;
   semester?: 'Ganjil' | 'Genap';

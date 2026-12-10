@@ -319,14 +319,21 @@ export function getTeacherPicketJournals(
 }
 
 /**
- * Strictly filters Jadwal Piket Gerbang Sekolah (2 guru/hari, 1x per bulan) for the logged-in teacher.
- * Matches if the teacher is assigned as Petugas 1 OR Petugas 2.
+ * Strictly filters Jadwal Piket Gerbang Sekolah (2 atau 3 guru/hari, 1x per bulan) for the logged-in teacher.
+ * Matches if the teacher is assigned as Petugas 1, Petugas 2, OR Petugas 3.
  */
 export function getTeacherGatePicketSchedules(
   gateSchedules: GatePicketScheduleItem[],
   currentUser: UserAccount | null | undefined,
   teachers: Teacher[] = []
-): Array<GatePicketScheduleItem & { partnerName: string; slotRole: 1 | 2 }> {
+): Array<
+  GatePicketScheduleItem & {
+    partnerName: string;
+    partnerNames: string[];
+    slotRole: 1 | 2 | 3;
+    officerCount: 2 | 3;
+  }
+> {
   if (!currentUser || !Array.isArray(gateSchedules) || gateSchedules.length === 0) return [];
 
   const { teacherCode, teacherName, teacher } = resolveTeacherProfile(currentUser, teachers);
@@ -368,16 +375,54 @@ export function getTeacherGatePicketSchedules(
     return false;
   };
 
-  const matched: Array<GatePicketScheduleItem & { partnerName: string; slotRole: 1 | 2 }> = [];
+  const matched: Array<
+    GatePicketScheduleItem & {
+      partnerName: string;
+      partnerNames: string[];
+      slotRole: 1 | 2 | 3;
+      officerCount: 2 | 3;
+    }
+  > = [];
+
   gateSchedules.forEach((item) => {
+    const t3Name = (item.teacher3Name || '').trim();
+    const hasThird = Boolean(t3Name);
+    const officerCount: 2 | 3 = hasThird ? 3 : 2;
+
     if (
       matchesPerson(item.teacher1Id, item.teacher1Username, item.teacher1Code, item.teacher1Name)
     ) {
-      matched.push({ ...item, partnerName: item.teacher2Name || '-', slotRole: 1 });
+      const partners = [item.teacher2Name, ...(hasThird ? [t3Name] : [])].filter(Boolean);
+      matched.push({
+        ...item,
+        partnerNames: partners,
+        partnerName: partners.join(' & ') || '-',
+        slotRole: 1,
+        officerCount,
+      });
     } else if (
       matchesPerson(item.teacher2Id, item.teacher2Username, item.teacher2Code, item.teacher2Name)
     ) {
-      matched.push({ ...item, partnerName: item.teacher1Name || '-', slotRole: 2 });
+      const partners = [item.teacher1Name, ...(hasThird ? [t3Name] : [])].filter(Boolean);
+      matched.push({
+        ...item,
+        partnerNames: partners,
+        partnerName: partners.join(' & ') || '-',
+        slotRole: 2,
+        officerCount,
+      });
+    } else if (
+      hasThird &&
+      matchesPerson(item.teacher3Id, item.teacher3Username, item.teacher3Code, t3Name)
+    ) {
+      const partners = [item.teacher1Name, item.teacher2Name].filter(Boolean);
+      matched.push({
+        ...item,
+        partnerNames: partners,
+        partnerName: partners.join(' & ') || '-',
+        slotRole: 3,
+        officerCount,
+      });
     }
   });
 
@@ -407,14 +452,115 @@ export function getSchoolDaysInMonth(monthKey: string, includeSaturday = false):
   return result;
 }
 
+export type GatePicketGroupingMode = 'auto_fit' | 'prefer_two' | 'prefer_three';
+
+export interface GatePicketOfficerRef {
+  id?: string;
+  code?: string;
+  username?: string;
+  name: string;
+}
+
+export interface GatePicketGroup {
+  slot: number;
+  teacher1: GatePicketOfficerRef;
+  teacher2: GatePicketOfficerRef;
+  teacher3?: GatePicketOfficerRef;
+  notes?: string;
+}
+
 /**
- * Generates a monthly 2-teacher-per-day gate picket schedule where each pair serves ONCE per month,
- * and the exact same ordered pairs repeat in the following months (e.g. Pair #1 in Jan -> Pair #1 in Feb).
+ * Distributes active teachers cleanly into groups of 2 and 3 officers per day (1x per month per teacher).
+ * - 'auto_fit': Fits all teachers into the available school days of the month by combining 2-officer and 3-officer days.
+ * - 'prefer_two': Mostly 2 officers/day; if teacher count is odd, the last group becomes 3 officers (no teacher left out).
+ * - 'prefer_three': Mostly 3 officers/day; remainder forms 2-officer day(s) cleanly.
+ */
+export function buildGatePicketGroups(
+  teachers: Teacher[],
+  mode: GatePicketGroupingMode = 'auto_fit',
+  availableDaysInMonth = 20
+): GatePicketGroup[] {
+  const pool: GatePicketOfficerRef[] = teachers
+    .filter((t) => t.status === 'Aktif' && t.name)
+    .map((t) => ({
+      id: t.id,
+      code: t.teacherCode,
+      username: t.username,
+      name: t.name,
+    }));
+
+  const n = pool.length;
+  if (n < 2) return [];
+
+  let groupSizes: Array<2 | 3> = [];
+
+  if (mode === 'prefer_three') {
+    const rem = n % 3;
+    if (rem === 0) {
+      groupSizes = Array(n / 3).fill(3);
+    } else if (rem === 2) {
+      groupSizes = [...Array(Math.floor(n / 3)).fill(3), 2];
+    } else {
+      // rem === 1 (n >= 4): convert one 3+1 into 2+2
+      const threes = Math.max(0, Math.floor(n / 3) - 1);
+      groupSizes = [...Array(threes).fill(3), 2, 2];
+    }
+  } else if (mode === 'prefer_two') {
+    if (n % 2 === 0) {
+      groupSizes = Array(n / 2).fill(2);
+    } else {
+      const twos = Math.max(0, Math.floor((n - 3) / 2));
+      groupSizes = [...Array(twos).fill(2), 3];
+    }
+  } else {
+    // 'auto_fit': use 2-person and 3-person groups so everyone fits inside availableDaysInMonth
+    const maxDays = Math.max(1, availableDaysInMonth);
+    if (n <= maxDays * 2) {
+      // Enough school days for pairs of 2 (with 1 group of 3 if odd)
+      if (n % 2 === 0) {
+        groupSizes = Array(n / 2).fill(2);
+      } else {
+        const twos = Math.max(0, Math.floor((n - 3) / 2));
+        groupSizes = [...Array(twos).fill(2), 3];
+      }
+    } else {
+      // More teachers than 2 * maxDays: upgrade exact number of days from 2 -> 3 officers
+      const threeCount = Math.min(maxDays, n - maxDays * 2);
+      const twoCount = Math.max(0, maxDays - threeCount);
+      groupSizes = [...Array(threeCount).fill(3), ...Array(twoCount).fill(2)];
+      // If teacher count still exceeds 3 * maxDays, remaining teachers won't exceed capacity of 3/day
+    }
+  }
+
+  const groups: GatePicketGroup[] = [];
+  let cursor = 0;
+  groupSizes.forEach((size, idx) => {
+    if (cursor + 1 >= n) return;
+    const t1 = pool[cursor];
+    const t2 = pool[cursor + 1];
+    const t3 = size === 3 && cursor + 2 < n ? pool[cursor + 2] : undefined;
+    cursor += t3 ? 3 : 2;
+    groups.push({
+      slot: idx + 1,
+      teacher1: t1,
+      teacher2: t2,
+      teacher3: t3,
+      notes: `Piket Gerbang Utama (${t3 ? '3 Petugas' : '2 Petugas'} · Kelompok #${idx + 1})`,
+    });
+  });
+
+  return groups;
+}
+
+/**
+ * Generates a monthly 2-or-3-teacher-per-day gate picket schedule where each group serves ONCE per month,
+ * and the exact same ordered groups repeat in the following months (e.g. Group #1 in Jan -> Group #1 in Feb).
  */
 export function generateMonthlyGatePicketRotation(params: {
   pairs: Array<{
-    teacher1: { id?: string; code?: string; username?: string; name: string };
-    teacher2: { id?: string; code?: string; username?: string; name: string };
+    teacher1: GatePicketOfficerRef;
+    teacher2: GatePicketOfficerRef;
+    teacher3?: GatePicketOfficerRef;
     notes?: string;
   }>;
   startMonthKey: string; // e.g. '2026-01'
@@ -444,25 +590,32 @@ export function generateMonthlyGatePicketRotation(params: {
     const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const schoolDays = getSchoolDaysInMonth(mKey, includeSaturday);
 
-    // Pair #1 gets school day #1 of the month, Pair #2 gets school day #2, etc. (strictly 1x per month per pair)
-    pairs.forEach((pair, idx) => {
+    // Group #1 gets school day #1 of the month, Group #2 gets school day #2, etc. (strictly 1x per month)
+    pairs.forEach((group, idx) => {
       if (idx >= schoolDays.length) return;
       const dateStr = schoolDays[idx];
+      const hasThird = Boolean(group.teacher3?.name?.trim());
       output.push({
         date: dateStr,
         day: getIndonesianDayName(dateStr),
         monthKey: mKey,
         slotOrder: idx + 1,
         timeRange,
-        teacher1Id: pair.teacher1.id,
-        teacher1Code: pair.teacher1.code,
-        teacher1Username: pair.teacher1.username,
-        teacher1Name: pair.teacher1.name,
-        teacher2Id: pair.teacher2.id,
-        teacher2Code: pair.teacher2.code,
-        teacher2Username: pair.teacher2.username,
-        teacher2Name: pair.teacher2.name,
-        notes: pair.notes || 'Penjagaan Piket Gerbang Sekolah (Pagi)',
+        teacher1Id: group.teacher1.id,
+        teacher1Code: group.teacher1.code,
+        teacher1Username: group.teacher1.username,
+        teacher1Name: group.teacher1.name,
+        teacher2Id: group.teacher2.id,
+        teacher2Code: group.teacher2.code,
+        teacher2Username: group.teacher2.username,
+        teacher2Name: group.teacher2.name,
+        teacher3Id: hasThird ? group.teacher3?.id : undefined,
+        teacher3Code: hasThird ? group.teacher3?.code : undefined,
+        teacher3Username: hasThird ? group.teacher3?.username : undefined,
+        teacher3Name: hasThird ? group.teacher3?.name.trim() : undefined,
+        notes:
+          group.notes ||
+          `Penjagaan Piket Gerbang Sekolah (${hasThird ? '3 Petugas' : '2 Petugas'})`,
         academicYear,
         semester,
       });
@@ -471,4 +624,5 @@ export function generateMonthlyGatePicketRotation(params: {
 
   return output;
 }
+
 
