@@ -1,4 +1,4 @@
-import { Teacher, ScheduleItem, UserAccount, PicketScheduleItem, PicketJournalEntry, PicketDay } from '../types';
+import { Teacher, ScheduleItem, UserAccount, PicketScheduleItem, PicketJournalEntry, PicketDay, GatePicketScheduleItem } from '../types';
 import { consolidateScheduleItems, ConsolidatedScheduleItem } from './scheduleConsolidator';
 
 /**
@@ -317,3 +317,158 @@ export function getTeacherPicketJournals(
     return false;
   });
 }
+
+/**
+ * Strictly filters Jadwal Piket Gerbang Sekolah (2 guru/hari, 1x per bulan) for the logged-in teacher.
+ * Matches if the teacher is assigned as Petugas 1 OR Petugas 2.
+ */
+export function getTeacherGatePicketSchedules(
+  gateSchedules: GatePicketScheduleItem[],
+  currentUser: UserAccount | null | undefined,
+  teachers: Teacher[] = []
+): Array<GatePicketScheduleItem & { partnerName: string; slotRole: 1 | 2 }> {
+  if (!currentUser || !Array.isArray(gateSchedules) || gateSchedules.length === 0) return [];
+
+  const { teacherCode, teacherName, teacher } = resolveTeacherProfile(currentUser, teachers);
+
+  const validUsernames = new Set<string>();
+  if (currentUser.username) validUsernames.add(currentUser.username.trim().toLowerCase());
+  if (teacher?.username) validUsernames.add(teacher.username.trim().toLowerCase());
+
+  const validIds = new Set<string>();
+  if (teacher?.id) validIds.add(teacher.id.trim().toLowerCase());
+  if (currentUser.id) validIds.add(currentUser.id.replace(/^USR_/, '').trim().toLowerCase());
+
+  const validNormNames = new Set<string>();
+  [teacherName, teacher?.name, currentUser.name].forEach((n) => {
+    const norm = normalizePersonName(n || '');
+    if (norm.length >= 3) validNormNames.add(norm);
+  });
+
+  const validCodes = new Set<string>();
+  if (teacherCode) validCodes.add(teacherCode.trim().toLowerCase());
+  if (teacher?.teacherCode) validCodes.add(teacher.teacherCode.trim().toLowerCase());
+
+  const matchesPerson = (
+    pId?: string,
+    pUser?: string,
+    pCode?: string,
+    pName?: string
+  ): boolean => {
+    const id = (pId || '').trim().toLowerCase();
+    const user = (pUser || '').trim().toLowerCase();
+    const code = (pCode || '').trim().toLowerCase();
+    const norm = normalizePersonName(pName || '');
+
+    if (user && validUsernames.has(user)) return true;
+    if (id && validIds.has(id)) return true;
+    if (norm.length >= 3 && validNormNames.has(norm)) return true;
+    if (norm.length >= 3 && validNormNames.size > 0) return false;
+    if (code && validCodes.has(code)) return true;
+    return false;
+  };
+
+  const matched: Array<GatePicketScheduleItem & { partnerName: string; slotRole: 1 | 2 }> = [];
+  gateSchedules.forEach((item) => {
+    if (
+      matchesPerson(item.teacher1Id, item.teacher1Username, item.teacher1Code, item.teacher1Name)
+    ) {
+      matched.push({ ...item, partnerName: item.teacher2Name || '-', slotRole: 1 });
+    } else if (
+      matchesPerson(item.teacher2Id, item.teacher2Username, item.teacher2Code, item.teacher2Name)
+    ) {
+      matched.push({ ...item, partnerName: item.teacher1Name || '-', slotRole: 2 });
+    }
+  });
+
+  return matched.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Returns active school days (Senin..Jumat, optionally Sabtu) in YYYY-MM-DD format for a given YYYY-MM month.
+ */
+export function getSchoolDaysInMonth(monthKey: string, includeSaturday = false): string[] {
+  const [yStr, mStr] = monthKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!year || !month || month < 1 || month > 12) return [];
+
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const result: string[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dt = new Date(year, month - 1, d);
+    const dow = dt.getDay(); // 0=Sun, 6=Sat
+    if (dow === 0) continue;
+    if (dow === 6 && !includeSaturday) continue;
+    result.push(
+      `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    );
+  }
+  return result;
+}
+
+/**
+ * Generates a monthly 2-teacher-per-day gate picket schedule where each pair serves ONCE per month,
+ * and the exact same ordered pairs repeat in the following months (e.g. Pair #1 in Jan -> Pair #1 in Feb).
+ */
+export function generateMonthlyGatePicketRotation(params: {
+  pairs: Array<{
+    teacher1: { id?: string; code?: string; username?: string; name: string };
+    teacher2: { id?: string; code?: string; username?: string; name: string };
+    notes?: string;
+  }>;
+  startMonthKey: string; // e.g. '2026-01'
+  monthCount: number; // e.g. 1..12
+  timeRange?: string;
+  includeSaturday?: boolean;
+  academicYear?: string;
+  semester?: 'Ganjil' | 'Genap';
+}): Omit<GatePicketScheduleItem, 'id'>[] {
+  const {
+    pairs,
+    startMonthKey,
+    monthCount,
+    timeRange = '06.30-07.15',
+    includeSaturday = false,
+    academicYear,
+    semester,
+  } = params;
+
+  const [startYear, startMonth] = startMonthKey.split('-').map(Number);
+  if (!startYear || !startMonth || pairs.length === 0) return [];
+
+  const output: Omit<GatePicketScheduleItem, 'id'>[] = [];
+
+  for (let offset = 0; offset < Math.max(1, Math.min(12, monthCount)); offset++) {
+    const d = new Date(startYear, startMonth - 1 + offset, 1);
+    const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const schoolDays = getSchoolDaysInMonth(mKey, includeSaturday);
+
+    // Pair #1 gets school day #1 of the month, Pair #2 gets school day #2, etc. (strictly 1x per month per pair)
+    pairs.forEach((pair, idx) => {
+      if (idx >= schoolDays.length) return;
+      const dateStr = schoolDays[idx];
+      output.push({
+        date: dateStr,
+        day: getIndonesianDayName(dateStr),
+        monthKey: mKey,
+        slotOrder: idx + 1,
+        timeRange,
+        teacher1Id: pair.teacher1.id,
+        teacher1Code: pair.teacher1.code,
+        teacher1Username: pair.teacher1.username,
+        teacher1Name: pair.teacher1.name,
+        teacher2Id: pair.teacher2.id,
+        teacher2Code: pair.teacher2.code,
+        teacher2Username: pair.teacher2.username,
+        teacher2Name: pair.teacher2.name,
+        notes: pair.notes || 'Penjagaan Piket Gerbang Sekolah (Pagi)',
+        academicYear,
+        semester,
+      });
+    });
+  }
+
+  return output;
+}
+

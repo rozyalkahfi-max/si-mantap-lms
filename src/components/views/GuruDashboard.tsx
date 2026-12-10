@@ -15,6 +15,7 @@ import {
   ClipboardList,
   Coffee,
   FileText,
+  DoorOpen,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -25,6 +26,7 @@ import {
   getTeacherConsolidatedSchedules,
   getTeacherTaughtClasses,
   getTeacherPicketSchedules,
+  getTeacherGatePicketSchedules,
   getTeacherPicketJournals,
 } from '../../utils/teacherScheduleHelper';
 import {
@@ -39,7 +41,7 @@ import {
 const DAYS_LIST = SCHOOL_DAYS;
 
 export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
-  const { schedules, attendanceSessions, settings, teachers, picketSchedules, picketJournals } = useSchool();
+  const { schedules, attendanceSessions, settings, teachers, picketSchedules, gatePicketSchedules, picketJournals } = useSchool();
   const { currentUser } = useAuth();
 
   // Determine current day of week in Indonesian
@@ -102,6 +104,11 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
   const myTodayPicket = useMemo(() => {
     return myPicketSchedules.filter((p) => p.day === todayDayName);
   }, [myPicketSchedules, todayDayName]);
+
+  // Integrated Piket Gerbang Sekolah (2 guru/hari, 1x per bulan) synced from Admin Master
+  const myGatePicketSchedules = useMemo(() => {
+    return getTeacherGatePicketSchedules(gatePicketSchedules, currentUser, teachers);
+  }, [gatePicketSchedules, currentUser, teachers]);
 
   const selectedDayBellSlots = useMemo(() => getBellSlotsForDay(selectedDay), [selectedDay]);
   const selectedDayLessonCount = selectedDay === 'Jumat' ? 7 : 9;
@@ -558,6 +565,76 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
             })}
           </div>
         )}
+
+        {/* Synced Piket Gerbang Sekolah Strip (2 Guru / Hari · 1x Sebulan) */}
+        <div className="pt-4 border-t border-amber-100 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <DoorOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+              <h4 className="text-xs font-bold text-slate-900">
+                Jadwal Piket Gerbang Sekolah Saya (1x / Bulan)
+              </h4>
+            </div>
+            <button
+              onClick={() => {
+                try {
+                  window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'gerbang');
+                } catch {}
+                onNavigate('piket');
+              }}
+              className="text-xs text-indigo-700 hover:underline font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <span>Lihat Semua Tanggal Gerbang</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {myGatePicketSchedules.length === 0 ? (
+            <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-xl px-3.5 py-2.5">
+              Belum ada tanggal piket gerbang untuk akun Anda di Master Piket Gerbang Sekolah.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {myGatePicketSchedules.slice(0, 6).map((gp) => {
+                const isToday = gp.date === todayDateStr;
+                const formatted = new Date(`${gp.date}T00:00:00`).toLocaleDateString('id-ID', {
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric',
+                });
+                return (
+                  <div
+                    key={gp.id}
+                    className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                      isToday
+                        ? 'bg-emerald-50 border-emerald-300'
+                        : 'bg-indigo-50/50 border-indigo-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
+                        {gp.day}, {formatted}
+                      </p>
+                      <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+                        Pukul <span className="font-mono font-semibold">{gp.timeRange || '06.30-07.15'}</span> · Rekan:{' '}
+                        <strong className="text-slate-800">{gp.partnerName}</strong>
+                      </p>
+                    </div>
+                    {isToday ? (
+                      <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                        Hari Ini
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-semibold shrink-0">
+                        Gerbang
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Quick Action Navigation Cards */}

@@ -16,13 +16,18 @@ import {
   BookOpen,
   FileDown,
   Shield,
+  DoorOpen,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { isTeacherBK } from '../../utils/storage';
 import { StatCard } from '../common/StatCard';
 import { DonutChart } from '../common/InteractiveCharts';
-import { getTeacherPicketSchedules, getIndonesianDayName } from '../../utils/teacherScheduleHelper';
+import {
+  getTeacherPicketSchedules,
+  getTeacherGatePicketSchedules,
+  getIndonesianDayName,
+} from '../../utils/teacherScheduleHelper';
 import { formatJamKeDisplay, getBellSlotByLabel } from '../../utils/schoolBellSchedule';
 
 export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
@@ -34,12 +39,17 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
     getBKAssignedStudents,
     teachers,
     picketSchedules,
+    gatePicketSchedules,
   } = useSchool();
   const { currentUser } = useAuth();
 
   const myPicketSchedules = useMemo(
     () => getTeacherPicketSchedules(picketSchedules, currentUser, teachers),
     [picketSchedules, currentUser, teachers]
+  );
+  const myGatePicketSchedules = useMemo(
+    () => getTeacherGatePicketSchedules(gatePicketSchedules, currentUser, teachers),
+    [gatePicketSchedules, currentUser, teachers]
   );
   const todayDayName = getIndonesianDayName();
 
@@ -537,6 +547,41 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
           </p>
         )}
       </div>
+
+      {myGatePicketSchedules.length > 0 && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <DoorOpen className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="font-bold text-indigo-950">Jadwal Piket Gerbang Sekolah Saya (1x / Bulan)</h4>
+              <p className="text-indigo-800 mt-0.5">
+                {myGatePicketSchedules
+                  .slice(0, 4)
+                  .map((g) => {
+                    const fmt = new Date(`${g.date}T00:00:00`).toLocaleDateString('id-ID', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    });
+                    return `${g.day}, ${fmt} (${g.timeRange || '06.30-07.15'} · Rekan: ${g.partnerName})`;
+                  })
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'gerbang');
+              } catch {}
+              onNavigate('piket');
+            }}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold cursor-pointer shrink-0"
+          >
+            Lihat Piket Gerbang →
+          </button>
+        </div>
+      )}
     </div>
   );
 };

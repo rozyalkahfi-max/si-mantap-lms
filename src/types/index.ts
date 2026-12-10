@@ -132,6 +132,26 @@ export interface PicketScheduleItem {
   semester?: 'Ganjil' | 'Genap';
 }
 
+export interface GatePicketScheduleItem {
+  id: string;
+  date: string; // YYYY-MM-DD (Tanggal piket gerbang aktual)
+  day: PicketDay; // Hari otomatis dari tanggal
+  monthKey: string; // YYYY-MM (contoh: '2026-01')
+  slotOrder?: number; // Urutan pasangan dalam bulan (1, 2, 3, ...)
+  timeRange?: string; // Jam tugas gerbang (default '06.30-07.15')
+  teacher1Id?: string;
+  teacher1Code?: string;
+  teacher1Username?: string;
+  teacher1Name: string; // Petugas 1
+  teacher2Id?: string;
+  teacher2Code?: string;
+  teacher2Username?: string;
+  teacher2Name: string; // Petugas 2
+  notes?: string;
+  academicYear?: string;
+  semester?: 'Ganjil' | 'Genap';
+}
+
 export type PicketJournalCategory = 'kejadian_umum' | 'izin_siswa' | 'pelanggaran_siswa';
 
 export type PicketLeaveType =
@@ -337,6 +357,10 @@ export interface SystemNotification {
   targetRoles: UserRole[];
   targetClassId?: string;
   targetTeacherCode?: string;
+  targetTeacherUsername?: string;
+  targetTeacherName?: string;
+  senderName?: string;
+  urgent?: boolean;
   createdAt: string;
   read: boolean;
   actionLink?: string;

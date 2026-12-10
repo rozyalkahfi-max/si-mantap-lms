@@ -21,18 +21,26 @@ import {
   BKImportRow,
   PicketScheduleItem,
   PicketJournalEntry,
+  GatePicketScheduleItem,
 } from '../types';
 import { SchoolStorage, CLASS_IDS, isTeacherBK, sanitizeScheduleItem, FullBackupPayload } from '../utils/storage';
 import { useAuth } from './AuthContext';
 import {
   isSupabaseConfigured,
   fetchAllSchoolCollections,
+  fetchSingleSchoolCollection,
   hasNonEmptyCloudPayload,
   markCollectionSynced,
   scheduleCollectionSync,
   subscribeToSchoolStore,
   SchoolCollectionKey,
 } from '../lib/supabase';
+import { normalizePersonName, resolveTeacherProfile } from '../utils/teacherScheduleHelper';
+import {
+  showChromeNotification,
+  playNotificationChime,
+  registerNotificationServiceWorker,
+} from '../utils/browserNotification';
 
 interface ScheduleConflict {
   hasConflict: boolean;
@@ -140,6 +148,8 @@ interface SchoolContextType {
   addNotification: (notif: Omit<SystemNotification, 'id' | 'createdAt' | 'read'>) => void;
   markNotificationRead: (id: string) => void;
   unreadNotificationCount: number;
+  latestIncomingAlert: SystemNotification | null;
+  dismissIncomingAlert: () => void;
 
   picketSchedules: PicketScheduleItem[];
   addPicketSchedule: (item: Omit<PicketScheduleItem, 'id'>) => void;
@@ -158,6 +168,17 @@ interface SchoolContextType {
   ) => PicketJournalEntry;
   updatePicketJournal: (id: string, updates: Partial<PicketJournalEntry>) => void;
   deletePicketJournal: (id: string) => void;
+
+  gatePicketSchedules: GatePicketScheduleItem[];
+  addGatePicketSchedule: (item: Omit<GatePicketScheduleItem, 'id'>) => void;
+  updateGatePicketSchedule: (id: string, updates: Partial<GatePicketScheduleItem>) => void;
+  deleteGatePicketSchedule: (id: string) => void;
+  deleteGatePicketSchedulesByMonth: (monthKey: string) => number;
+  deleteAllGatePicketSchedules: () => void;
+  importGatePicketSchedulesBatch: (
+    items: Omit<GatePicketScheduleItem, 'id'>[],
+    mode?: 'replace' | 'append' | 'replace_months'
+  ) => { added: number };
 
   activityLogs: ActivityLog[];
   logAction: (action: string, category: any, details: string) => void;
@@ -252,7 +273,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [notifications, setNotifications] = useState<SystemNotification[]>(() => SchoolStorage.getNotifications());
   const [picketSchedules, setPicketSchedules] = useState<PicketScheduleItem[]>(() => SchoolStorage.getPicketSchedules());
   const [picketJournals, setPicketJournals] = useState<PicketJournalEntry[]>(() => SchoolStorage.getPicketJournals());
+  const [gatePicketSchedules, setGatePicketSchedules] = useState<GatePicketScheduleItem[]>(() =>
+    SchoolStorage.getGatePicketSchedules()
+  );
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>(() => SchoolStorage.getActivityLogs());
+  const [latestIncomingAlert, setLatestIncomingAlert] = useState<SystemNotification | null>(null);
 
   const cloudReadyRef = useRef<boolean>(false);
   const initialLocalSnapshotRef = useRef({
@@ -273,6 +298,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     notifications,
     picket_schedules: picketSchedules,
     picket_journals: picketJournals,
+    gate_picket_schedules: gatePicketSchedules,
     activity_logs: activityLogs,
   });
 
@@ -342,6 +368,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         case 'picket_journals':
           if (Array.isArray(payload)) setPicketJournals(payload as PicketJournalEntry[]);
           break;
+        case 'gate_picket_schedules':
+          if (Array.isArray(payload)) setGatePicketSchedules(payload as GatePicketScheduleItem[]);
+          break;
         case 'activity_logs':
           if (Array.isArray(payload)) setActivityLogs(payload as ActivityLog[]);
           break;
@@ -374,6 +403,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           'notifications',
           'picket_schedules',
           'picket_journals',
+          'gate_picket_schedules',
           'activity_logs',
         ];
 
@@ -500,9 +530,35 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (cloudReadyRef.current) scheduleCollectionSync('picket_journals', picketJournals, syncActor);
   }, [picketJournals]);
   useEffect(() => {
+    SchoolStorage.saveGatePicketSchedules(gatePicketSchedules);
+    if (cloudReadyRef.current) scheduleCollectionSync('gate_picket_schedules', gatePicketSchedules, syncActor);
+  }, [gatePicketSchedules]);
+  useEffect(() => {
     SchoolStorage.saveActivityLogs(activityLogs);
     if (cloudReadyRef.current) scheduleCollectionSync('activity_logs', activityLogs, syncActor);
   }, [activityLogs]);
+
+  // Register lightweight Service Worker for Chrome mobile notifications & poll notifications every 15s as safety fallback
+  useEffect(() => {
+    if (!currentUser) return;
+    void registerNotificationServiceWorker();
+
+    if (!isSupabaseConfigured) return;
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const remoteNotifs = await fetchSingleSchoolCollection('notifications');
+      if (Array.isArray(remoteNotifs)) {
+        markCollectionSynced('notifications', remoteNotifs);
+        setNotifications(remoteNotifs as SystemNotification[]);
+      }
+    };
+
+    const timer = setInterval(() => {
+      void poll();
+    }, 15000);
+
+    return () => clearInterval(timer);
+  }, [currentUser?.id]);
 
   // Self-healing check: purge any non-BK teachers from bkAssignments and clear accidental isBK flags
   useEffect(() => {
@@ -2071,14 +2127,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createdAt: new Date().toISOString(),
       read: false,
     };
-    setNotifications((prev) => [created, ...prev]);
+    setNotifications((prev) => {
+      const next = [created, ...prev].slice(0, 200);
+      SchoolStorage.saveNotifications(next);
+      if (cloudReadyRef.current) {
+        // Immediate push to Supabase so teacher Chrome mobile gets warning within ~1 second
+        scheduleCollectionSync('notifications', next, syncActor, true);
+      }
+      return next;
+    });
   };
 
   const markNotificationRead = (id: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
+    setLatestIncomingAlert((prev) => (prev && prev.id === id ? null : prev));
   };
+
+  const dismissIncomingAlert = () => setLatestIncomingAlert(null);
 
   const visibleNotifications = useMemo(() => {
     if (activeRole === 'admin_operator') return notifications;
@@ -2097,13 +2164,50 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           )?.classId ||
           ''
         : '';
+
+    const resolvedProfile = resolveTeacherProfile(currentUser, teachers);
     const myTeacherCodes = new Set(
-      [currentUser?.teacherCode, currentUser?.username]
+      [currentUser?.teacherCode, resolvedProfile.teacherCode, resolvedProfile.teacher?.teacherCode]
         .filter((v): v is string => Boolean(v))
-        .map((v) => v.toLowerCase())
+        .map((v) => v.trim().toLowerCase())
+    );
+    const myUsernames = new Set(
+      [currentUser?.username, resolvedProfile.teacher?.username]
+        .filter((v): v is string => Boolean(v))
+        .map((v) => v.trim().toLowerCase())
+    );
+    const myNormNames = new Set(
+      [currentUser?.name, resolvedProfile.teacherName, resolvedProfile.teacher?.name]
+        .map((v) => normalizePersonName(v || ''))
+        .filter((v) => v.length >= 3)
     );
 
+    const isTeacherRole =
+      activeRole === 'guru_mapel' || activeRole === 'wali_kelas' || activeRole === 'guru_bk';
+
     return notifications.filter((n) => {
+      const hasTeacherTarget = Boolean(
+        n.targetTeacherUsername || n.targetTeacherName || n.targetTeacherCode
+      );
+
+      // Direct teacher-targeted alerts (e.g. Peringatan Kepala Sekolah) match the exact teacher regardless of which teacher role portal they currently have open
+      if (hasTeacherTarget && isTeacherRole) {
+        const matchUser =
+          Boolean(n.targetTeacherUsername) &&
+          myUsernames.has(n.targetTeacherUsername!.trim().toLowerCase());
+        const normTargetName = normalizePersonName(n.targetTeacherName || '');
+        const matchName = normTargetName.length >= 3 && myNormNames.has(normTargetName);
+        const matchCode =
+          Boolean(n.targetTeacherCode) &&
+          (myTeacherCodes.has(n.targetTeacherCode!.trim().toLowerCase()) ||
+            myUsernames.has(n.targetTeacherCode!.trim().toLowerCase()));
+
+        if (matchUser || matchName) return true;
+        // If target explicitly names a different teacher, strictly block it
+        if (normTargetName.length >= 3 && myNormNames.size > 0) return false;
+        return matchCode;
+      }
+
       if (!n.targetRoles.includes(activeRole)) return false;
       if (activeRole === 'wali_kelas' && n.targetClassId) {
         if (!resolvedWalasClassId) return false;
@@ -2122,6 +2226,66 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const unreadNotificationCount = useMemo(() => {
     return visibleNotifications.filter((n) => !n.read).length;
   }, [visibleNotifications]);
+
+  // Dispatch real Chrome Mobile / Desktop browser notifications whenever a NEW unread notification arrives for this user
+  const notifInitializedRef = useRef<string | null>(null);
+  const dispatchedNotifIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!currentUser) {
+      notifInitializedRef.current = null;
+      setLatestIncomingAlert(null);
+      return;
+    }
+
+    const storageKey = `SIMANTAP_DISPATCHED_NOTIFS_${currentUser.id}`;
+    if (notifInitializedRef.current !== currentUser.id) {
+      // Load previously dispatched IDs from localStorage + seed existing notifications so reload never replays old alerts
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        const savedIds: string[] = raw ? JSON.parse(raw) : [];
+        dispatchedNotifIdsRef.current = new Set(savedIds);
+      } catch {
+        dispatchedNotifIdsRef.current = new Set();
+      }
+
+      const nowMs = Date.now();
+      visibleNotifications.forEach((n) => {
+        const ageMs = nowMs - new Date(n.createdAt).getTime();
+        // If an unread urgent alert arrived within the last 90 seconds before login/open, still notify; older ones mark seen
+        if (!(n.urgent && !n.read && ageMs >= 0 && ageMs <= 90000)) {
+          dispatchedNotifIdsRef.current.add(n.id);
+        }
+      });
+      notifInitializedRef.current = currentUser.id;
+    }
+
+    const newlyArrived = visibleNotifications.filter(
+      (n) => !n.read && !dispatchedNotifIdsRef.current.has(n.id)
+    );
+
+    if (newlyArrived.length > 0) {
+      newlyArrived.forEach((n) => {
+        dispatchedNotifIdsRef.current.add(n.id);
+        void showChromeNotification({
+          title: n.title,
+          body: n.message,
+          tag: n.id,
+          icon: settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl || undefined,
+          actionLink: n.actionLink,
+          requireInteraction: Boolean(n.urgent || n.type === 'warning' || n.type === 'alert'),
+        });
+      });
+
+      playNotificationChime();
+      setLatestIncomingAlert(newlyArrived[0]);
+
+      try {
+        const trimmed = Array.from(dispatchedNotifIdsRef.current).slice(-250);
+        window.localStorage.setItem(storageKey, JSON.stringify(trimmed));
+      } catch {}
+    }
+  }, [visibleNotifications, currentUser, settings.logoDashboardUrl, settings.logoAppUrl, settings.logoSchoolUrl]);
 
   // Picket Schedules (Jadwal Piket Guru) & Picket Journals (Jurnal Piket & Izin Keluar/Pulang Siswa)
   const addPicketSchedule = (item: Omit<PicketScheduleItem, 'id'>) => {
@@ -2279,6 +2443,112 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   };
 
+  // Gate Picket Schedules (Jadwal Piket Gerbang Sekolah — 2 guru/hari, 1x per bulan)
+  const addGatePicketSchedule = (item: Omit<GatePicketScheduleItem, 'id'>) => {
+    const newItem: GatePicketScheduleItem = {
+      ...item,
+      id: `GATE_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      monthKey: item.monthKey || item.date.slice(0, 7),
+      academicYear: item.academicYear || settings.activeAcademicYear,
+      semester: item.semester || settings.activeSemester,
+    };
+    setGatePicketSchedules((prev) =>
+      [...prev, newItem].sort((a, b) => a.date.localeCompare(b.date))
+    );
+    logAction(
+      'Tambah Jadwal Piket Gerbang',
+      'Piket',
+      `Menambahkan piket gerbang ${newItem.date} (${newItem.teacher1Name} & ${newItem.teacher2Name}).`
+    );
+  };
+
+  const updateGatePicketSchedule = (id: string, updates: Partial<GatePicketScheduleItem>) => {
+    setGatePicketSchedules((prev) =>
+      prev
+        .map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                ...updates,
+                monthKey: updates.date ? updates.date.slice(0, 7) : updates.monthKey || item.monthKey,
+              }
+            : item
+        )
+        .sort((a, b) => a.date.localeCompare(b.date))
+    );
+    logAction('Ubah Jadwal Piket Gerbang', 'Piket', `Memperbarui jadwal piket gerbang ID ${id}.`);
+  };
+
+  const deleteGatePicketSchedule = (id: string) => {
+    const target = gatePicketSchedules.find((g) => g.id === id);
+    setGatePicketSchedules((prev) => prev.filter((item) => item.id !== id));
+    logAction(
+      'Hapus Jadwal Piket Gerbang',
+      'Piket',
+      `Menghapus jadwal piket gerbang ${target?.date || id} (${target?.teacher1Name || '-'} & ${target?.teacher2Name || '-'}).`
+    );
+  };
+
+  const deleteGatePicketSchedulesByMonth = (monthKey: string): number => {
+    const removed = gatePicketSchedules.filter((g) => (g.monthKey || g.date.slice(0, 7)) === monthKey).length;
+    setGatePicketSchedules((prev) =>
+      prev.filter((g) => (g.monthKey || g.date.slice(0, 7)) !== monthKey)
+    );
+    logAction(
+      'Kosongkan Piket Gerbang Bulanan',
+      'Piket',
+      `Menghapus ${removed} jadwal piket gerbang pada bulan ${monthKey}.`
+    );
+    return removed;
+  };
+
+  const deleteAllGatePicketSchedules = () => {
+    const count = gatePicketSchedules.length;
+    setGatePicketSchedules([]);
+    logAction(
+      'Kosongkan Master Piket Gerbang',
+      'Piket',
+      `Menghapus seluruh ${count} entri master piket gerbang sekolah.`
+    );
+  };
+
+  const importGatePicketSchedulesBatch = (
+    items: Omit<GatePicketScheduleItem, 'id'>[],
+    mode: 'replace' | 'append' | 'replace_months' = 'replace_months'
+  ) => {
+    const prepared: GatePicketScheduleItem[] = items.map((item, idx) => ({
+      ...item,
+      id: `GATE_IMP_${Date.now()}_${idx}`,
+      monthKey: item.monthKey || item.date.slice(0, 7),
+      academicYear: item.academicYear || settings.activeAcademicYear,
+      semester: item.semester || settings.activeSemester,
+    }));
+
+    if (mode === 'replace') {
+      setGatePicketSchedules(prepared.sort((a, b) => a.date.localeCompare(b.date)));
+    } else if (mode === 'replace_months') {
+      const targetMonths = new Set(prepared.map((p) => p.monthKey));
+      setGatePicketSchedules((prev) =>
+        [...prev.filter((p) => !targetMonths.has(p.monthKey || p.date.slice(0, 7))), ...prepared].sort((a, b) =>
+          a.date.localeCompare(b.date)
+        )
+      );
+    } else {
+      setGatePicketSchedules((prev) => {
+        const existingDates = new Set(prev.map((p) => p.date));
+        const fresh = prepared.filter((p) => !existingDates.has(p.date));
+        return [...prev, ...fresh].sort((a, b) => a.date.localeCompare(b.date));
+      });
+    }
+
+    logAction(
+      'Import / Generate Master Piket Gerbang',
+      'Import',
+      `Menyimpan ${prepared.length} jadwal piket gerbang sekolah (mode: ${mode}).`
+    );
+    return { added: prepared.length };
+  };
+
   const [isDataProtected, setIsDataProtected] = useState<boolean>(true);
 
   const exportDataBackup = () => {
@@ -2356,6 +2626,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (Array.isArray(parsed.notifications)) setNotifications(parsed.notifications);
       if (Array.isArray(parsed.picketSchedules)) setPicketSchedules(parsed.picketSchedules);
       if (Array.isArray(parsed.picketJournals)) setPicketJournals(parsed.picketJournals);
+      if (Array.isArray(parsed.gatePicketSchedules)) setGatePicketSchedules(parsed.gatePicketSchedules);
       if (Array.isArray(parsed.activityLogs)) setActivityLogs(parsed.activityLogs);
       if (Array.isArray(parsed.users)) replaceAllUsers(parsed.users);
 
@@ -2388,6 +2659,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setNotifications([]);
     setPicketSchedules([]);
     setPicketJournals([]);
+    setGatePicketSchedules([]);
     replaceAllUsers([]);
     setActivityLogs([]);
   };
@@ -2485,6 +2757,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addNotification,
         markNotificationRead,
         unreadNotificationCount,
+        latestIncomingAlert,
+        dismissIncomingAlert,
         picketSchedules,
         addPicketSchedule,
         updatePicketSchedule,
@@ -2495,6 +2769,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addPicketJournal,
         updatePicketJournal,
         deletePicketJournal,
+        gatePicketSchedules,
+        addGatePicketSchedule,
+        updateGatePicketSchedule,
+        deleteGatePicketSchedule,
+        deleteGatePicketSchedulesByMonth,
+        deleteAllGatePicketSchedules,
+        importGatePicketSchedulesBatch,
         activityLogs,
         logAction,
       }}

@@ -36,6 +36,7 @@ import { PicketView } from './components/views/PicketView';
 import { TeacherJournalRecapView } from './components/views/TeacherJournalRecapView';
 import { PortalSelectionModal } from './components/common/PortalSelectionModal';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
+import { NotificationManagerBanner } from './components/common/NotificationManagerBanner';
 
 const MainLayout: React.FC = () => {
   const { currentUser, activeRole, isAuthInitializing, showPortalSelector, setShowPortalSelector } = useAuth();
@@ -94,6 +95,31 @@ const MainLayout: React.FC = () => {
       } catch {}
     }
   }, [currentUser, currentMenu]);
+
+  // Handle click navigation from native Chrome notifications & Service Worker
+  useEffect(() => {
+    const handleCustomNavigate = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail && typeof detail === 'string') {
+        setCurrentMenu(detail);
+      }
+    };
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NAVIGATE_MENU' && typeof event.data.menuId === 'string') {
+        setCurrentMenu(event.data.menuId);
+      }
+    };
+    window.addEventListener('SIMANTAP_NAVIGATE_MENU', handleCustomNavigate);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+    return () => {
+      window.removeEventListener('SIMANTAP_NAVIGATE_MENU', handleCustomNavigate);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, []);
 
   if (isAuthInitializing) {
     return (
@@ -343,6 +369,7 @@ const MainLayout: React.FC = () => {
 
         <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-28 lg:pb-8">
           <div className="max-w-7xl mx-auto">
+            <NotificationManagerBanner onNavigate={(menuId) => setCurrentMenu(menuId)} />
             {renderContent()}
           </div>
         </main>

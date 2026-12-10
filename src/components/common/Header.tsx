@@ -9,10 +9,17 @@ import {
   ShieldCheck,
   CheckCircle2,
   Clock,
+  BellRing,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
 import { UserRole } from '../../types';
+import {
+  BrowserNotifPermission,
+  getNotificationPermissionStatus,
+  requestBrowserNotificationPermission,
+  showChromeNotification,
+} from '../../utils/browserNotification';
 
 interface HeaderProps {
   currentMenuTitle: string;
@@ -42,6 +49,29 @@ export const Header: React.FC<HeaderProps> = ({
   const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<BrowserNotifPermission>(() =>
+    getNotificationPermissionStatus()
+  );
+
+  useEffect(() => {
+    const syncPerm = () => setBrowserNotifPerm(getNotificationPermissionStatus());
+    window.addEventListener('SIMANTAP_NOTIF_PERM_CHANGED', syncPerm);
+    return () => window.removeEventListener('SIMANTAP_NOTIF_PERM_CHANGED', syncPerm);
+  }, []);
+
+  const handleEnableChromeNotif = async () => {
+    const result = await requestBrowserNotificationPermission();
+    setBrowserNotifPerm(result);
+    window.dispatchEvent(new Event('SIMANTAP_NOTIF_PERM_CHANGED'));
+    if (result === 'granted') {
+      showChromeNotification({
+        title: `${settings.appName || 'SI MANTAP'} — Notifikasi Aktif`,
+        body: 'Peringatan Kepala Sekolah & info presensi kini langsung tampil di notifikasi Chrome Anda.',
+        tag: 'simantap_header_notif_active',
+        icon: settings.logoDashboardUrl || settings.logoAppUrl || undefined,
+      });
+    }
+  };
 
   // Live clock formatted strings
   const dayName = currentTime.toLocaleDateString('id-ID', { weekday: 'long' });
@@ -236,6 +266,39 @@ export const Header: React.FC<HeaderProps> = ({
                   {unreadNotificationCount} belum dibaca
                 </span>
               </div>
+
+              {/* Chrome Mobile Notification Status / Enable Bar */}
+              {browserNotifPerm !== 'unsupported' && (
+                <div
+                  className={`mb-2.5 p-2 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
+                    browserNotifPerm === 'granted'
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
+                      : browserNotifPerm === 'denied'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <BellRing className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate font-medium">
+                      {browserNotifPerm === 'granted'
+                        ? 'Notifikasi Chrome HP Aktif'
+                        : browserNotifPerm === 'denied'
+                        ? 'Notifikasi diblokir di setelan situs Chrome'
+                        : 'Aktifkan notifikasi layar HP Chrome'}
+                    </span>
+                  </div>
+                  {browserNotifPerm === 'default' && (
+                    <button
+                      type="button"
+                      onClick={handleEnableChromeNotif}
+                      className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] shrink-0 cursor-pointer"
+                    >
+                      Izinkan
+                    </button>
+                  )}
+                </div>
+              )}
 
               {visibleNotifications.length === 0 ? (
                 <p className="text-center py-6 text-slate-400">Tidak ada notifikasi untuk peran Anda saat ini.</p>

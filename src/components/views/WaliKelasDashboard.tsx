@@ -14,6 +14,7 @@ import {
   Shield,
   Clock,
   LogOut,
+  DoorOpen,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -21,6 +22,7 @@ import { StatCard } from '../common/StatCard';
 import {
   resolveTeacherProfile,
   getTeacherPicketSchedules,
+  getTeacherGatePicketSchedules,
   getIndonesianDayName,
 } from '../../utils/teacherScheduleHelper';
 import { formatJamKeDisplay, getBellSlotByLabel } from '../../utils/schoolBellSchedule';
@@ -34,6 +36,7 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
     grades,
     getStudentPoints,
     picketSchedules,
+    gatePicketSchedules,
     picketJournals,
   } = useSchool();
   const { currentUser } = useAuth();
@@ -61,8 +64,9 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
         .sort((a, b) => `${b.date} ${b.incidentTime}`.localeCompare(`${a.date} ${a.incidentTime}`))
     : [];
 
-  // Personal picket schedule if this Wali Kelas is also listed in Master Jadwal Piket
+  // Personal picket schedule & gate picket dates synced from Master
   const myPicketSchedules = getTeacherPicketSchedules(picketSchedules, currentUser, teachers);
+  const myGatePicketSchedules = getTeacherGatePicketSchedules(gatePicketSchedules, currentUser, teachers);
   const todayDayName = getIndonesianDayName();
 
   // Gender breakdown
@@ -456,6 +460,42 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
             className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer shrink-0"
           >
             Buka Jurnal Piket →
+          </button>
+        </div>
+      )}
+
+      {/* Synced Gate Picket Schedule Card for Wali Kelas */}
+      {myGatePicketSchedules.length > 0 && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <DoorOpen className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="font-bold text-indigo-950">Jadwal Piket Gerbang Sekolah Saya (1x / Bulan)</h4>
+              <p className="text-indigo-800 mt-0.5">
+                {myGatePicketSchedules
+                  .slice(0, 4)
+                  .map((g) => {
+                    const fmt = new Date(`${g.date}T00:00:00`).toLocaleDateString('id-ID', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    });
+                    return `${g.day}, ${fmt} (${g.timeRange || '06.30-07.15'} · Rekan: ${g.partnerName})`;
+                  })
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem('SIMANTAP_PICKET_TAB', 'gerbang');
+              } catch {}
+              onNavigate('piket');
+            }}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold cursor-pointer shrink-0"
+          >
+            Lihat Piket Gerbang →
           </button>
         </div>
       )}

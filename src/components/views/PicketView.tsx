@@ -20,7 +20,9 @@ import {
   ClipboardList,
   Info,
   FileDown,
+  DoorOpen,
 } from 'lucide-react';
+import { GatePicketTab } from './GatePicketTab';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -34,16 +36,19 @@ import {
 import {
   resolveTeacherProfile,
   getTeacherPicketSchedules,
+  getTeacherGatePicketSchedules,
   getTeacherPicketJournals,
   getIndonesianDayName,
   normalizePersonName,
 } from '../../utils/teacherScheduleHelper';
 import {
-  parseExcelFile,
+  parseUnifiedPicketExcelFile,
   generatePicketScheduleTemplate,
   exportPicketScheduleMaster,
   validatePicketScheduleImport,
+  validateGatePicketImport,
   PicketImportValidatedRow,
+  GatePicketImportValidatedRow,
   ValidationSummary,
 } from '../../utils/excel';
 import {
@@ -95,11 +100,13 @@ export const PicketView: React.FC = () => {
     classes,
     violationRules,
     picketSchedules,
+    gatePicketSchedules,
     addPicketSchedule,
     updatePicketSchedule,
     deletePicketSchedule,
     deleteAllPicketSchedules,
     importPicketSchedulesBatch,
+    importGatePicketSchedulesBatch,
     picketJournals,
     addPicketJournal,
     updatePicketJournal,
@@ -150,6 +157,12 @@ export const PicketView: React.FC = () => {
 
   const hasMyPicket = myPicketSchedules.length > 0;
 
+  // Strict teacher gate picket schedules (2 guru/hari, 1x sebulan)
+  const myGatePicketSchedules = useMemo(
+    () => getTeacherGatePicketSchedules(gatePicketSchedules, currentUser, teachers),
+    [gatePicketSchedules, currentUser, teachers]
+  );
+
   // Strict teacher own picket journals
   const myPicketJournals = useMemo(
     () => getTeacherPicketJournals(picketJournals, currentUser, teachers),
@@ -164,12 +177,17 @@ export const PicketView: React.FC = () => {
       .sort((a, b) => `${b.date} ${b.incidentTime}`.localeCompare(`${a.date} ${a.incidentTime}`));
   }, [picketJournals, myWalasClassId]);
 
-  const initialDefaultTab = (): 'jadwal' | 'jurnal' | 'walas_laporan' => {
+  const initialDefaultTab = (): 'jadwal' | 'gerbang' | 'jurnal' | 'walas_laporan' => {
     try {
       const requested = window.sessionStorage.getItem('SIMANTAP_PICKET_TAB');
       if (requested) {
         window.sessionStorage.removeItem('SIMANTAP_PICKET_TAB');
-        if (requested === 'jurnal' || requested === 'jadwal' || requested === 'walas_laporan') {
+        if (
+          requested === 'jurnal' ||
+          requested === 'jadwal' ||
+          requested === 'gerbang' ||
+          requested === 'walas_laporan'
+        ) {
           return requested;
         }
       }
@@ -177,7 +195,9 @@ export const PicketView: React.FC = () => {
     return 'jadwal';
   };
 
-  const [activeTab, setActiveTab] = useState<'jadwal' | 'jurnal' | 'walas_laporan'>(initialDefaultTab);
+  const [activeTab, setActiveTab] = useState<'jadwal' | 'gerbang' | 'jurnal' | 'walas_laporan'>(
+    initialDefaultTab
+  );
   const [teacherScheduleScope, setTeacherScheduleScope] = useState<'mine' | 'master'>('mine');
   const [dayFilter, setDayFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -206,9 +226,15 @@ export const PicketView: React.FC = () => {
     timeRange: '07.00-07.40',
   });
 
-  // Admin: Excel Upload Modal
+  // Admin: Unified Excel Upload Modal (Jadwal Piket Guru + Piket Gerbang Sekolah)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [importPreview, setImportPreview] = useState<ValidationSummary<PicketImportValidatedRow> | null>(null);
+  const [importPreview, setImportPreview] = useState<{
+    picket: ValidationSummary<PicketImportValidatedRow> | null;
+    gate: ValidationSummary<GatePicketImportValidatedRow> | null;
+    picketSheetName?: string;
+    gateSheetName?: string;
+  } | null>(null);
+  const [importPreviewTab, setImportPreviewTab] = useState<'picket' | 'gate'>('picket');
   const [importMode, setImportMode] = useState<'replace' | 'append'>('replace');
   const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
 
@@ -368,13 +394,31 @@ export const PicketView: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const rawRows = await parseExcelFile(file);
-      if (!rawRows || rawRows.length === 0) {
-        showToast('error', 'File Excel kosong atau tidak memiliki baris data.');
+      const parsed = await parseUnifiedPicketExcelFile(file);
+      if (parsed.picketRows.length === 0 && parsed.gateRows.length === 0) {
+        showToast(
+          'error',
+          'File Excel kosong atau tidak memiliki sheet Jadwal Piket Guru maupun Piket Gerbang Sekolah.'
+        );
         return;
       }
-      const summary = validatePicketScheduleImport(rawRows, teachers);
-      setImportPreview(summary);
+
+      const picketSummary =
+        parsed.picketRows.length > 0
+          ? validatePicketScheduleImport(parsed.picketRows, teachers)
+          : null;
+      const gateSummary =
+        parsed.gateRows.length > 0
+          ? validateGatePicketImport(parsed.gateRows, teachers)
+          : null;
+
+      setImportPreview({
+        picket: picketSummary,
+        gate: gateSummary,
+        picketSheetName: parsed.detectedPicketSheet,
+        gateSheetName: parsed.detectedGateSheet,
+      });
+      setImportPreviewTab(picketSummary ? 'picket' : 'gate');
     } catch (err: any) {
       showToast('error', `Gagal membaca file Excel: ${err?.message || 'Format tidak didukung'}`);
     } finally {
@@ -384,7 +428,8 @@ export const PicketView: React.FC = () => {
 
   const handleConfirmImport = () => {
     if (!importPreview) return;
-    const validItems = importPreview.items
+
+    const validPicketItems = (importPreview.picket?.items || [])
       .filter((item) => item.isValid)
       .map((item) => ({
         teacherId: item.data.teacherId,
@@ -398,18 +443,47 @@ export const PicketView: React.FC = () => {
         semester: settings.activeSemester,
       }));
 
-    if (validItems.length === 0) {
+    const validGateItems = (importPreview.gate?.items || [])
+      .filter((item) => item.isValid)
+      .map((item) => ({
+        date: item.data.date,
+        day: item.data.day,
+        monthKey: item.data.monthKey,
+        slotOrder: item.data.slotOrder,
+        timeRange: item.data.timeRange,
+        teacher1Id: item.data.teacher1Id,
+        teacher1Code: item.data.teacher1Code,
+        teacher1Username: item.data.teacher1Username,
+        teacher1Name: item.data.teacher1Name,
+        teacher2Id: item.data.teacher2Id,
+        teacher2Code: item.data.teacher2Code,
+        teacher2Username: item.data.teacher2Username,
+        teacher2Name: item.data.teacher2Name,
+        notes: item.data.notes,
+        academicYear: settings.activeAcademicYear,
+        semester: settings.activeSemester,
+      }));
+
+    if (validPicketItems.length === 0 && validGateItems.length === 0) {
       showToast('error', 'Tidak ada baris valid untuk diimpor.');
       return;
     }
 
-    const res = importPicketSchedulesBatch(validItems, importMode);
+    const parts: string[] = [];
+    if (validPicketItems.length > 0) {
+      const res = importPicketSchedulesBatch(validPicketItems, importMode);
+      parts.push(`${res.added} jadwal piket guru`);
+    }
+    if (validGateItems.length > 0) {
+      const gateMode = importMode === 'replace' ? 'replace_months' : 'append';
+      const resGate = importGatePicketSchedulesBatch(validGateItems, gateMode);
+      parts.push(`${resGate.added} jadwal piket gerbang`);
+    }
+
     setImportPreview(null);
     showToast(
       'success',
-      `Berhasil mengimpor ${res.added} jadwal piket guru ke Supabase (${
-        importMode === 'replace' ? 'Timpa Semua' : 'Tambah Baru'
-      }).`
+      `Berhasil mengimpor & menyinkronkan ${parts.join(' + ')} ke semua akun guru.`
     );
   };
 
@@ -895,10 +969,10 @@ export const PicketView: React.FC = () => {
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
             {isAdmin
-              ? 'Kelola master jadwal piket guru (Upload & Download Excel format Nama - Hari - Jam Ke - Pukul), pantau jurnal kejadian luar kelas, izin keluar/pulang siswa, dan pelanggaran jam piket.'
+              ? 'Kelola Master Piket Terpadu dalam 1 file Excel (Sheet 1: Jadwal Piket Guru & Sheet 2: Piket Gerbang Sekolah), otomatis tersinkron ke semua akun guru, plus jurnal kejadian luar kelas dan izin siswa.'
               : isKepsek
-              ? 'Supervisi langsung petugas piket harian, jurnal kejadian di luar kelas, serta laporan izin keluar/pulang dan pelanggaran siswa secara realtime.'
-              : 'Catat kejadian luar kelas, izin keluar/pulang siswa (terhubung otomatis ke Wali Kelas), serta poin pelanggaran siswa selama jam piket Anda.'}
+              ? 'Supervisi langsung petugas piket harian, piket gerbang sekolah, jurnal kejadian di luar kelas, serta laporan izin keluar/pulang dan pelanggaran siswa secara realtime.'
+              : 'Lihat jadwal piket harian & tanggal piket gerbang sekolah Anda, serta catat kejadian luar kelas, izin keluar/pulang siswa (terhubung ke Wali Kelas), dan poin pelanggaran.'}
           </p>
         </div>
 
@@ -908,22 +982,24 @@ export const PicketView: React.FC = () => {
               <button
                 onClick={() => generatePicketScheduleTemplate(teachers)}
                 className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                title="Unduh template Excel (Nama - Hari - Jam Ke - Pukul)"
+                title="Unduh 1 Template Excel Terpadu (Sheet 1: Jadwal Piket Guru + Sheet 2: Piket Gerbang Sekolah)"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Template Excel</span>
+                <span>Template Master Terpadu</span>
               </button>
               <button
                 onClick={() => fileInputRef.current?.click()}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                title="Upload Master Excel Terpadu (otomatis membaca Jadwal Piket Guru & Piket Gerbang Sekolah)"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Upload Master Piket</span>
               </button>
               <button
-                onClick={() => exportPicketScheduleMaster(picketSchedules)}
-                disabled={picketSchedules.length === 0}
+                onClick={() => exportPicketScheduleMaster(picketSchedules, gatePicketSchedules)}
+                disabled={picketSchedules.length === 0 && gatePicketSchedules.length === 0}
                 className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                title="Unduh semua data Master Jadwal Piket Guru & Piket Gerbang dalam 1 file Excel"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Master</span>
@@ -1031,6 +1107,25 @@ export const PicketView: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('gerbang')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            activeTab === 'gerbang'
+              ? 'bg-indigo-700 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <DoorOpen className="w-3.5 h-3.5" />
+          <span>Piket Gerbang Sekolah</span>
+          <span
+            className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+              activeTab === 'gerbang' ? 'bg-indigo-800 text-indigo-100' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {isAdmin || isKepsek ? gatePicketSchedules.length : myGatePicketSchedules.length}
+          </span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('jurnal')}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
             activeTab === 'jurnal'
@@ -1072,6 +1167,21 @@ export const PicketView: React.FC = () => {
           </button>
         )}
       </div>
+
+      {/* ==================== TAB GERBANG: PIKET GERBANG SEKOLAH ==================== */}
+      {activeTab === 'gerbang' && (
+        <GatePicketTab
+          isAdmin={isAdmin}
+          isKepsek={isKepsek}
+          isTeacherRole={isTeacherRole}
+          showToast={showToast}
+          onDownloadUnifiedTemplate={() => generatePicketScheduleTemplate(teachers)}
+          onTriggerUnifiedUpload={() => fileInputRef.current?.click()}
+          onDownloadUnifiedMaster={() =>
+            exportPicketScheduleMaster(picketSchedules, gatePicketSchedules)
+          }
+        />
+      )}
 
       {/* ==================== TAB 1: JADWAL PIKET ==================== */}
       {activeTab === 'jadwal' && (
@@ -1962,126 +2072,234 @@ export const PicketView: React.FC = () => {
         </div>
       )}
 
-      {/* ==================== MODAL: PREVIEW IMPORT EXCEL JADWAL PIKET (ADMIN) ==================== */}
-      {importPreview && isAdmin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col text-xs">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Pratinjau Import Master Jadwal Piket Guru
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Total {importPreview.totalRows} baris ·{' '}
-                  <strong className="text-emerald-700">{importPreview.validRows} Valid</strong> ·{' '}
-                  <strong className="text-rose-700">{importPreview.invalidRows} Bermasalah</strong>
-                </p>
-              </div>
-              <button
-                onClick={() => setImportPreview(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* ==================== MODAL: PREVIEW IMPORT EXCEL MASTER PIKET TERPADU (ADMIN) ==================== */}
+      {importPreview && isAdmin && (() => {
+        const picketValid = importPreview.picket?.validRows || 0;
+        const gateValid = importPreview.gate?.validRows || 0;
+        const totalValidAll = picketValid + gateValid;
+        const activeTabKey: 'picket' | 'gate' =
+          importPreviewTab === 'picket' && importPreview.picket
+            ? 'picket'
+            : importPreview.gate
+            ? 'gate'
+            : 'picket';
 
-            <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-slate-700">Mode Penyimpanan:</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setImportMode('replace')}
-                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                    importMode === 'replace'
-                      ? 'bg-blue-700 text-white'
-                      : 'bg-white border border-slate-300 text-slate-700'
-                  }`}
-                >
-                  Timpa Semua Jadwal Piket Lama
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setImportMode('append')}
-                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                    importMode === 'append'
-                      ? 'bg-blue-700 text-white'
-                      : 'bg-white border border-slate-300 text-slate-700'
-                  }`}
-                >
-                  Tambahkan ke Data yang Ada
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 overflow-y-auto flex-1 space-y-2">
-              {importPreview.items.map((row) => (
-                <div
-                  key={row.rowNumber}
-                  className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                    row.isValid
-                      ? 'bg-white border-slate-200'
-                      : 'bg-rose-50/70 border-rose-200'
-                  }`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10px] text-slate-400">Baris #{row.rowNumber}</span>
-                      <span className="font-bold text-slate-900">{row.data.teacherName || '-'}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-bold text-[10px]">
-                        {row.data.day}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[10px]">
-                        {formatJamKeDisplay(row.data.period)}
-                      </span>
-                      {row.data.timeRange && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono text-[10px] font-semibold">
-                          {row.data.timeRange}
-                        </span>
-                      )}
-                    </div>
-                    {!row.isValid && (
-                      <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[88vh] flex flex-col text-xs">
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Pratinjau Import Master Piket Terpadu (Piket Guru &amp; Piket Gerbang)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Piket Guru:{' '}
+                    <strong className="text-emerald-700">{picketValid} Valid</strong>
+                    {importPreview.picket && importPreview.picket.invalidRows > 0 && (
+                      <span className="text-rose-700"> ({importPreview.picket.invalidRows} bermasalah)</span>
+                    )}{' '}
+                    · Piket Gerbang:{' '}
+                    <strong className="text-indigo-700">{gateValid} Valid</strong>
+                    {importPreview.gate && importPreview.gate.invalidRows > 0 && (
+                      <span className="text-rose-700"> ({importPreview.gate.invalidRows} bermasalah)</span>
                     )}
-                  </div>
-                  <div className="shrink-0">
-                    {row.isValid ? (
-                      row.data.matchedMaster ? (
-                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                          ✓ Cocok Master Guru
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
-                          Nama Belum di Master
-                        </span>
-                      )
-                    ) : (
-                      <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
-                        Dilewati
-                      </span>
-                    )}
-                  </div>
+                  </p>
                 </div>
-              ))}
-            </div>
+                <button
+                  onClick={() => setImportPreview(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            <div className="p-4 border-t border-slate-100 flex items-center justify-end gap-2">
-              <button
-                onClick={() => setImportPreview(null)}
-                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmImport}
-                disabled={importPreview.validRows === 0}
-                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white rounded-lg font-bold cursor-pointer"
-              >
-                Impor {importPreview.validRows} Jadwal Piket
-              </button>
+              {/* Sheet Tabs */}
+              <div className="px-4 pt-3 pb-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+                <div className="flex items-center gap-2">
+                  {importPreview.picket && (
+                    <button
+                      type="button"
+                      onClick={() => setImportPreviewTab('picket')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer flex items-center gap-1.5 ${
+                        activeTabKey === 'picket'
+                          ? 'bg-blue-700 text-white shadow-2xs'
+                          : 'bg-white border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <span>Sheet 1: Jadwal Piket Guru</span>
+                      <span className="font-mono text-[10px] opacity-90">
+                        ({importPreview.picket.validRows}/{importPreview.picket.totalRows})
+                      </span>
+                    </button>
+                  )}
+                  {importPreview.gate && (
+                    <button
+                      type="button"
+                      onClick={() => setImportPreviewTab('gate')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer flex items-center gap-1.5 ${
+                        activeTabKey === 'gate'
+                          ? 'bg-indigo-700 text-white shadow-2xs'
+                          : 'bg-white border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <span>Sheet 2: Piket Gerbang Sekolah</span>
+                      <span className="font-mono text-[10px] opacity-90">
+                        ({importPreview.gate.validRows}/{importPreview.gate.totalRows})
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setImportMode('replace')}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer text-[11px] ${
+                      importMode === 'replace'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    Timpa Data Lama
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportMode('append')}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer text-[11px] ${
+                      importMode === 'append'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    Tambahkan
+                  </button>
+                </div>
+              </div>
+
+              {/* Rows Preview */}
+              <div className="p-4 overflow-y-auto flex-1 space-y-2">
+                {activeTabKey === 'picket' &&
+                  importPreview.picket?.items.map((row) => (
+                    <div
+                      key={`p_${row.rowNumber}`}
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                        row.isValid
+                          ? 'bg-white border-slate-200'
+                          : 'bg-rose-50/70 border-rose-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[10px] text-slate-400">Baris #{row.rowNumber}</span>
+                          <span className="font-bold text-slate-900">{row.data.teacherName || '-'}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-bold text-[10px]">
+                            {row.data.day}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[10px]">
+                            {formatJamKeDisplay(row.data.period)}
+                          </span>
+                          {row.data.timeRange && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono text-[10px] font-semibold">
+                              {row.data.timeRange}
+                            </span>
+                          )}
+                        </div>
+                        {!row.isValid && (
+                          <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
+                        )}
+                      </div>
+                      <div className="shrink-0">
+                        {row.isValid ? (
+                          row.data.matchedMaster ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                              ✓ Cocok Master Guru
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                              Nama Belum di Master
+                            </span>
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                            Dilewati
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                {activeTabKey === 'gate' &&
+                  importPreview.gate?.items.map((row) => (
+                    <div
+                      key={`g_${row.rowNumber}`}
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                        row.isValid
+                          ? 'bg-white border-slate-200'
+                          : 'bg-rose-50/70 border-rose-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[10px] text-slate-400">Baris #{row.rowNumber}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono font-bold text-[10px]">
+                            {row.data.date || '-'} ({row.data.day})
+                          </span>
+                          <span className="font-bold text-slate-900">
+                            {row.data.teacher1Name || '-'} &amp; {row.data.teacher2Name || '-'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
+                            {row.data.timeRange}
+                          </span>
+                        </div>
+                        {!row.isValid && (
+                          <p className="text-[11px] text-rose-700 mt-1">{row.errors.join(' · ')}</p>
+                        )}
+                      </div>
+                      <div className="shrink-0">
+                        {row.isValid ? (
+                          row.data.matchedMaster1 && row.data.matchedMaster2 ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                              ✓ 2 Petugas Tersinkron
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                              Sebagian Belum di Master
+                            </span>
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                            Dilewati
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+
+              <div className="p-4 border-t border-slate-100 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500">
+                  Data akan langsung tersinkron ke Menu Piket Guru, Piket Gerbang &amp; seluruh akun guru.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => setImportPreview(null)}
+                    className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    onClick={handleConfirmImport}
+                    disabled={totalValidAll === 0}
+                    className="px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white rounded-lg font-bold cursor-pointer"
+                  >
+                    Impor &amp; Sinkronkan ({totalValidAll} Baris)
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ==================== MODAL: KONFIRMASI KOSONGKAN PIKET ==================== */}
       {isClearConfirmOpen && isAdmin && (

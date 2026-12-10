@@ -19,7 +19,8 @@ export type SchoolCollectionKey =
   | 'notifications'
   | 'activity_logs'
   | 'picket_schedules'
-  | 'picket_journals';
+  | 'picket_journals'
+  | 'gate_picket_schedules';
 
 declare const __RESOLVED_SUPABASE_URL__: string | undefined;
 declare const __RESOLVED_SUPABASE_ANON_KEY__: string | undefined;
