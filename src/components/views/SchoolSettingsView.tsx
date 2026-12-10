@@ -22,10 +22,14 @@ import {
   Monitor,
   Clock,
   Sparkles,
+  FileText,
+  Printer,
 } from 'lucide-react';
+import { jsPDF } from 'jspdf';
 import { useSchool } from '../../context/SchoolContext';
 import { SchoolSettings } from '../../types';
 import { compressImageFile } from '../../utils/imageHelper';
+import { drawOfficialPdfHeader } from '../../utils/pdfHeaderHelper';
 
 export const SchoolSettingsView: React.FC = () => {
   const {
@@ -51,6 +55,8 @@ export const SchoolSettingsView: React.FC = () => {
     loginBackgroundShadow: settings.loginBackgroundShadow ?? 74,
     loginSlideshowSeconds: settings.loginSlideshowSeconds ?? 6,
     logoDashboardUrl: settings.logoDashboardUrl || '',
+    logoKabupatenUrl: settings.logoKabupatenUrl || '',
+    logoPdfSchoolUrl: settings.logoPdfSchoolUrl || '',
   });
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -66,6 +72,8 @@ export const SchoolSettingsView: React.FC = () => {
       loginBackgroundShadow: settings.loginBackgroundShadow ?? 74,
       loginSlideshowSeconds: settings.loginSlideshowSeconds ?? 6,
       logoDashboardUrl: settings.logoDashboardUrl || '',
+      logoKabupatenUrl: settings.logoKabupatenUrl || '',
+      logoPdfSchoolUrl: settings.logoPdfSchoolUrl || '',
     });
   }, [settings]);
 
@@ -88,7 +96,12 @@ export const SchoolSettingsView: React.FC = () => {
 
   const handleLogoUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    field: 'logoSchoolUrl' | 'logoAppUrl' | 'logoDashboardUrl'
+    field:
+      | 'logoSchoolUrl'
+      | 'logoAppUrl'
+      | 'logoDashboardUrl'
+      | 'logoKabupatenUrl'
+      | 'logoPdfSchoolUrl'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -96,9 +109,10 @@ export const SchoolSettingsView: React.FC = () => {
     setUploadNotice(null);
 
     try {
+      const isPdfLogo = field === 'logoKabupatenUrl' || field === 'logoPdfSchoolUrl';
       const compressed = await compressImageFile(file, {
-        maxWidth: 360,
-        maxHeight: 360,
+        maxWidth: isPdfLogo ? 420 : 360,
+        maxHeight: isPdfLogo ? 420 : 360,
         mimeType: 'image/png',
       });
       const updated = { ...formData, [field]: compressed };
@@ -107,7 +121,11 @@ export const SchoolSettingsView: React.FC = () => {
       setUploadNotice({
         type: 'success',
         message:
-          field === 'logoDashboardUrl'
+          field === 'logoKabupatenUrl'
+            ? 'Logo Kabupaten (Kiri pada PDF / Kop Surat) berhasil diunggah dan langsung aktif di semua dokumen cetak.'
+            : field === 'logoPdfSchoolUrl'
+            ? 'Logo SMP (Kanan pada PDF / Kop Surat) berhasil diunggah dan langsung aktif di semua dokumen cetak.'
+            : field === 'logoDashboardUrl'
             ? 'Logo di dalam aplikasi (setelah login) berhasil diunggah dan langsung diterapkan.'
             : field === 'logoAppUrl'
             ? 'Logo halaman login berhasil diunggah dan langsung disimpan.'
@@ -124,13 +142,42 @@ export const SchoolSettingsView: React.FC = () => {
     }
   };
 
-  const handleRemoveLogo = (field: 'logoSchoolUrl' | 'logoAppUrl' | 'logoDashboardUrl') => {
+  const handleRemoveLogo = (
+    field:
+      | 'logoSchoolUrl'
+      | 'logoAppUrl'
+      | 'logoDashboardUrl'
+      | 'logoKabupatenUrl'
+      | 'logoPdfSchoolUrl'
+  ) => {
     setFormData((prev) => ({ ...prev, [field]: '' }));
     updateSettings({ [field]: '' });
     setUploadNotice({
       type: 'success',
       message: 'Logo berhasil dihapus.',
     });
+  };
+
+  const handleTestDownloadKopPdf = () => {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    let y = drawOfficialPdfHeader(doc, formData, { marginX: 14, startY: 10 });
+    y += 12;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text('CONTOH UJI COBA KOP SURAT DOKUMEN PDF', pageWidth / 2, y, { align: 'center' });
+    y += 8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      'Dokumen ini menunjukkan tampilan Kop Surat Resmi dengan Logo Kabupaten (kiri) dan Logo SMP (kanan).',
+      pageWidth / 2,
+      y,
+      { align: 'center', maxWidth: pageWidth - 32 }
+    );
+    doc.save('Contoh_Kop_Surat_Resmi.pdf');
   };
 
   const handleLoginBgPhotosUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -429,6 +476,236 @@ export const SchoolSettingsView: React.FC = () => {
           </div>
         </div>
 
+        {uploadNotice && (
+          <div
+            className={`p-3 rounded-xl text-xs border flex items-center gap-2 ${
+              uploadNotice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            {uploadNotice.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{uploadNotice.message}</span>
+          </div>
+        )}
+
+        {/* DEDICATED MENU: Pengaturan Logo Cetak Dokumen PDF & Kop Surat Resmi (2 Logo: Kiri Kabupaten, Kanan SMP) */}
+        <div className="bg-white border-2 border-indigo-200 rounded-xl p-5 shadow-xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-100 pb-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Printer className="w-4 h-4 text-indigo-700" />
+                <span>Pengaturan Logo Cetak Dokumen &amp; Kop Surat PDF (2 Logo)</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Unggah khusus <strong>Logo Kabupaten (Sebelah Kiri)</strong> dan <strong>Logo SMP (Sebelah Kanan)</strong> agar otomatis tampil tajam di seluruh dokumen PDF &amp; cetak laporan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleTestDownloadKopPdf}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Tes Unduh PDF Kop Surat</span>
+            </button>
+          </div>
+
+          {/* Live Official Kop Surat Preview */}
+          <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 sm:p-4">
+            <p className="text-[11px] font-semibold text-slate-500 mb-2">
+              Pratinjau Langsung Kop Surat pada Cetak / Unduh PDF (Font Arial · Hitam Pekat):
+            </p>
+            <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 shadow-2xs font-[Arial,Helvetica,sans-serif] text-black">
+              <div className="flex items-center justify-between gap-3 pb-3 border-b-[3px] border-black">
+                {/* Left: Logo Kabupaten */}
+                <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0 flex items-center justify-center">
+                  {formData.logoKabupatenUrl ? (
+                    <img
+                      src={formData.logoKabupatenUrl}
+                      alt="Logo Kabupaten"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[9px] text-slate-400 text-center px-1">
+                      Logo Kabupaten
+                    </div>
+                  )}
+                </div>
+
+                {/* Center: Mandatory Text (Arial, seimbang, hitam pekat, jarak lega) */}
+                <div className="flex-1 text-center px-2 space-y-1">
+                  <p className="text-sm sm:text-base font-bold uppercase text-black leading-snug">
+                    DINAS PENDIDIKAN DAN KEBUDAYAAN
+                  </p>
+                  <p className="text-sm sm:text-base font-bold uppercase text-black leading-snug">
+                    KABUPATEN SUKAMARA
+                  </p>
+                  <p className="text-base sm:text-lg font-bold uppercase text-black leading-snug">
+                    {formData.schoolName || 'SMP NEGERI 1 SUKAMARA'}
+                  </p>
+                  {(formData.address || formData.phone) && (
+                    <p className="text-[11px] text-black font-normal pt-1 leading-relaxed">
+                      {[formData.address, formData.phone ? `Telp: ${formData.phone}` : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                  {(formData.npsn || formData.accreditation || formData.email) && (
+                    <p className="text-[10.5px] text-black font-normal leading-relaxed">
+                      {[
+                        formData.npsn ? `NPSN: ${formData.npsn}` : '',
+                        formData.accreditation ? `Akreditasi: ${formData.accreditation}` : '',
+                        formData.email ? `Email: ${formData.email}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
+
+                {/* Right: Logo SMP */}
+                <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0 flex items-center justify-center">
+                  {formData.logoPdfSchoolUrl || formData.logoSchoolUrl ? (
+                    <img
+                      src={formData.logoPdfSchoolUrl || formData.logoSchoolUrl}
+                      alt="Logo SMP"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[9px] text-slate-400 text-center px-1">
+                      Logo SMP
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="border-b border-black mt-0.5" />
+            </div>
+          </div>
+
+          {/* 2 Upload Slots: Left Kabupaten & Right SMP */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Slot Kiri: Logo Kabupaten */}
+            <div className="p-4 border border-indigo-200 bg-indigo-50/30 rounded-xl flex flex-col justify-between gap-3 text-center">
+              <div className="space-y-1">
+                <span className="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wide">
+                  Posisi Sebelah Kiri PDF
+                </span>
+                <span className="text-xs font-bold text-slate-900 block">
+                  Logo Kabupaten Sukamara
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  Format PNG transparan atau JPG (otomatis dikonversi agar tampil tajam di PDF)
+                </span>
+              </div>
+
+              {formData.logoKabupatenUrl ? (
+                <img
+                  src={formData.logoKabupatenUrl}
+                  alt="Logo Kabupaten Sukamara"
+                  referrerPolicy="no-referrer"
+                  className="w-24 h-24 object-contain mx-auto rounded-xl border border-slate-200 bg-white p-2 shadow-2xs"
+                />
+              ) : (
+                <div className="w-24 h-24 bg-white rounded-xl flex flex-col items-center justify-center mx-auto text-slate-400 border border-dashed border-slate-300 gap-1">
+                  <ImageIcon className="w-7 h-7" />
+                  <span className="text-[10px]">Belum diunggah</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-700 hover:bg-indigo-800 rounded-lg text-xs font-semibold cursor-pointer text-white shadow-2xs transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Unggah Logo Kabupaten</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleLogoUpload(e, 'logoKabupatenUrl')}
+                    disabled={isProcessingImage}
+                    className="hidden"
+                  />
+                </label>
+                {formData.logoKabupatenUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveLogo('logoKabupatenUrl')}
+                    className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer border border-rose-200"
+                    title="Hapus Logo Kabupaten"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Slot Kanan: Logo SMP */}
+            <div className="p-4 border border-emerald-200 bg-emerald-50/30 rounded-xl flex flex-col justify-between gap-3 text-center">
+              <div className="space-y-1">
+                <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase tracking-wide">
+                  Posisi Sebelah Kanan PDF
+                </span>
+                <span className="text-xs font-bold text-slate-900 block">
+                  Logo SMP / Sekolah (Cetak Dokumen)
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  Logo khusus untuk kop surat sebelah kanan PDF (jika kosong otomatis memakai Logo Resmi Sekolah)
+                </span>
+              </div>
+
+              {formData.logoPdfSchoolUrl || formData.logoSchoolUrl ? (
+                <div className="relative mx-auto">
+                  <img
+                    src={formData.logoPdfSchoolUrl || formData.logoSchoolUrl}
+                    alt="Logo SMP Cetak PDF"
+                    referrerPolicy="no-referrer"
+                    className="w-24 h-24 object-contain mx-auto rounded-xl border border-slate-200 bg-white p-2 shadow-2xs"
+                  />
+                  {!formData.logoPdfSchoolUrl && formData.logoSchoolUrl && (
+                    <span className="text-[10px] text-slate-500 block mt-1">
+                      Menggunakan Logo Resmi Sekolah
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="w-24 h-24 bg-white rounded-xl flex flex-col items-center justify-center mx-auto text-slate-400 border border-dashed border-slate-300 gap-1">
+                  <ImageIcon className="w-7 h-7" />
+                  <span className="text-[10px]">Belum diunggah</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 rounded-lg text-xs font-semibold cursor-pointer text-white shadow-2xs transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Unggah Logo SMP</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleLogoUpload(e, 'logoPdfSchoolUrl')}
+                    disabled={isProcessingImage}
+                    className="hidden"
+                  />
+                </label>
+                {formData.logoPdfSchoolUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveLogo('logoPdfSchoolUrl')}
+                    className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer border border-rose-200"
+                    title="Hapus Logo SMP Khusus PDF"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Logo Settings: Logo Sekolah, Logo Halaman Login, dan Logo Khusus Di Dalam Aplikasi (Setelah Login) */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -444,23 +721,6 @@ export const SchoolSettingsView: React.FC = () => {
               <span className="text-[11px] font-semibold text-blue-700">Memproses gambar...</span>
             )}
           </div>
-
-          {uploadNotice && (
-            <div
-              className={`p-3 rounded-xl text-xs border flex items-center gap-2 ${
-                uploadNotice.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
-              }`}
-            >
-              {uploadNotice.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-              <span>{uploadNotice.message}</span>
-            </div>
-          )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* 1. Logo Resmi Sekolah */}

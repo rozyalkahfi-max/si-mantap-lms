@@ -348,6 +348,8 @@ export interface SchoolSettings {
   logoSchoolUrl: string;
   logoAppUrl: string;
   logoDashboardUrl?: string;
+  logoKabupatenUrl?: string;
+  logoPdfSchoolUrl?: string;
   loginBackgroundPhotos?: string[];
   loginBackgroundShadow?: number;
   loginSlideshowSeconds?: number;

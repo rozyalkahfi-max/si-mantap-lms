@@ -9,6 +9,7 @@ import {
 import { formatJamKeDisplay, getLessonPeriodTime } from './schoolBellSchedule';
 import { getIndonesianDayName } from './teacherScheduleHelper';
 import { downloadWorkbook } from './excel';
+import { drawOfficialPdfHeader } from './pdfHeaderHelper';
 
 export type JournalPeriodMode = 'harian' | 'mingguan' | 'bulanan' | 'semua';
 
@@ -144,7 +145,9 @@ export function exportPicketJournalsExcelFile(params: {
   const { entries, settings, scopeTitle, periodLabel, filename } = params;
 
   const metaRows = [
-    [settings.schoolName || 'SMP NEGERI 1 SUKAMARA'],
+    ['DINAS PENDIDIKAN DAN KEBUDAYAAN'],
+    ['KABUPATEN SUKAMARA'],
+    [(settings.schoolName || 'SMP NEGERI 1 SUKAMARA').toUpperCase()],
     [scopeTitle],
     [`Periode: ${periodLabel}`],
     [`Tahun Pelajaran: ${settings.activeAcademicYear} (${settings.activeSemester}) | Dicetak: ${formatIndoDate(getTodayISODate())}`],
@@ -230,31 +233,24 @@ export function exportPicketJournalsPdf(params: {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Header
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text((settings.schoolName || 'SMP NEGERI 1 SUKAMARA').toUpperCase(), pageWidth / 2, 14, {
-    align: 'center',
-  });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  if (settings.address) {
-    doc.text(settings.address, pageWidth / 2, 19, { align: 'center' });
-  }
-  doc.setLineWidth(0.5);
-  doc.line(14, 22, pageWidth - 14, 22);
+  // Official 2-Logo Kop Surat (Kabupaten Kiri + SMP Kanan)
+  let y = drawOfficialPdfHeader(doc, settings, { marginX: 14, startY: 9 });
 
+  y += 6.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text(scopeTitle.toUpperCase(), pageWidth / 2, 29, { align: 'center' });
+  doc.setTextColor(15, 23, 42);
+  doc.text(scopeTitle.toUpperCase(), pageWidth / 2, y, { align: 'center' });
 
+  y += 6.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text(`Periode: ${periodLabel}`, 14, 36);
+  doc.setTextColor(30, 41, 59);
+  doc.text(`Periode: ${periodLabel}`, 14, y);
   doc.text(
     `Tahun Pelajaran: ${settings.activeAcademicYear} (${settings.activeSemester})`,
     pageWidth - 14,
-    36,
+    y,
     { align: 'right' }
   );
 
@@ -262,10 +258,11 @@ export function exportPicketJournalsPdf(params: {
   const vioCount = entries.filter((e) => e.category === 'pelanggaran_siswa').length;
   const umumCount = entries.filter((e) => e.category === 'kejadian_umum').length;
 
+  y += 5;
   doc.text(
     `Ringkasan: ${entries.length} Total Catatan · ${izinCount} Izin Keluar/Pulang · ${vioCount} Pelanggaran Siswa · ${umumCount} Kejadian Umum`,
     14,
-    41
+    y
   );
 
   const tableRows = entries.map((j, idx) => {
@@ -303,7 +300,7 @@ export function exportPicketJournalsPdf(params: {
   });
 
   autoTable(doc, {
-    startY: 45,
+    startY: y + 4,
     head: [['No', 'Hari / Tgl', 'Jam & Shift', 'Kategori', 'Siswa & Kelas', 'Uraian Kejadian / Alasan / Tindak Lanjut', 'Guru Piket']],
     body:
       tableRows.length > 0
@@ -385,7 +382,9 @@ export function exportTeacherJournalsExcel(params: {
   const { sessions, settings, teacherName, teacherCode, teacherSubject, periodLabel, filename } = params;
 
   const metaRows = [
-    [settings.schoolName || 'SMP NEGERI 1 SUKAMARA'],
+    ['DINAS PENDIDIKAN DAN KEBUDAYAAN'],
+    ['KABUPATEN SUKAMARA'],
+    [(settings.schoolName || 'SMP NEGERI 1 SUKAMARA').toUpperCase()],
     ['REKAPITULASI JURNAL PEMBELAJARAN GURU'],
     [`Nama Guru: ${teacherName} (${teacherCode || '-'}) | Mata Pelajaran: ${teacherSubject || '-'}`],
     [`Periode: ${periodLabel} | Tahun Pelajaran: ${settings.activeAcademicYear} (${settings.activeSemester})`],
@@ -483,32 +482,28 @@ export function exportTeacherJournalsPdf(params: {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text((settings.schoolName || 'SMP NEGERI 1 SUKAMARA').toUpperCase(), pageWidth / 2, 14, {
-    align: 'center',
-  });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  if (settings.address) {
-    doc.text(settings.address, pageWidth / 2, 19, { align: 'center' });
-  }
-  doc.setLineWidth(0.5);
-  doc.line(14, 22, pageWidth - 14, 22);
+  // Official 2-Logo Kop Surat (Kabupaten Kiri + SMP Kanan)
+  let y = drawOfficialPdfHeader(doc, settings, { marginX: 14, startY: 9 });
 
+  y += 6.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text('REKAPITULASI JURNAL PEMBELAJARAN GURU', pageWidth / 2, 29, { align: 'center' });
+  doc.setTextColor(15, 23, 42);
+  doc.text('REKAPITULASI JURNAL PEMBELAJARAN GURU', pageWidth / 2, y, { align: 'center' });
 
+  y += 6.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text(`Guru Pengampu: ${teacherName} (${teacherCode || '-'})`, 14, 36);
-  doc.text(`Mata Pelajaran: ${teacherSubject || '-'}`, 14, 41);
-  doc.text(`Periode: ${periodLabel}`, pageWidth - 14, 36, { align: 'right' });
+  doc.setTextColor(30, 41, 59);
+  doc.text(`Guru Pengampu: ${teacherName} (${teacherCode || '-'})`, 14, y);
+  doc.text(`Periode: ${periodLabel}`, pageWidth - 14, y, { align: 'right' });
+
+  y += 5;
+  doc.text(`Mata Pelajaran: ${teacherSubject || '-'}`, 14, y);
   doc.text(
     `Tahun Pelajaran: ${settings.activeAcademicYear} (${settings.activeSemester})`,
     pageWidth - 14,
-    41,
+    y,
     { align: 'right' }
   );
 
@@ -529,7 +524,7 @@ export function exportTeacherJournalsPdf(params: {
   });
 
   autoTable(doc, {
-    startY: 46,
+    startY: y + 4.5,
     head: [['No', 'Hari / Tgl', 'Jam & Pukul', 'Kelas', 'Mata Pelajaran', 'Materi / Topik Pembelajaran', 'Catatan KBM', 'Kehadiran']],
     body:
       tableRows.length > 0

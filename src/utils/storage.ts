@@ -40,6 +40,8 @@ export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
   logoSchoolUrl: '',
   logoAppUrl: '',
   logoDashboardUrl: '',
+  logoKabupatenUrl: '',
+  logoPdfSchoolUrl: '',
   loginBackgroundPhotos: [],
   loginBackgroundShadow: 74,
   loginSlideshowSeconds: 6,

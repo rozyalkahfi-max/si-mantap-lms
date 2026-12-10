@@ -6,6 +6,7 @@ import {
   Student,
   ViolationRecord,
 } from '../types';
+import { drawOfficialPdfHeader } from './pdfHeaderHelper';
 
 export interface GuidanceEntryRow {
   id: string;
@@ -114,45 +115,11 @@ export const downloadGuidanceReportPdf = (payload: GuidancePdfPayload): string =
   const isWalas = payload.roleType === 'wali_kelas';
   const todayStr = formatIndonesianDate(new Date().toISOString().slice(0, 10));
 
-  // === 1. KOP SURAT RESMI ===
-  let y = 13;
-
-  // Emblem Box Left
-  doc.setFillColor(15, 23, 42);
-  doc.roundedRect(marginX, y - 2, 16, 16, 2, 2, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('SMP', marginX + 8, y + 7.5, { align: 'center' });
-
-  // Center School Header
-  doc.setTextColor(30, 41, 59);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('DINAS PENDIDIKAN DAN KEBUDAYAAN', pageWidth / 2 + 5, y + 1, { align: 'center' });
-
-  doc.setFontSize(12.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text((payload.settings.schoolName || 'SMP NEGERI 1 MANTAP UNGGULAN').toUpperCase(), pageWidth / 2 + 5, y + 6.8, {
-    align: 'center',
+  // === 1. KOP SURAT RESMI (2 LOGO: KABUPATEN KIRI & SMP KANAN) ===
+  let y = drawOfficialPdfHeader(doc, payload.settings, {
+    marginX,
+    startY: 10,
   });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
-  doc.setTextColor(71, 85, 105);
-  const addressLine = `${payload.settings.address || '-'} · Telp: ${payload.settings.phone || '-'}`;
-  doc.text(addressLine, pageWidth / 2 + 5, y + 11.2, { align: 'center', maxWidth: contentWidth - 22 });
-
-  const metaLine = `NPSN: ${payload.settings.npsn || '-'} · Akreditasi: ${payload.settings.accreditation || '-'} · Email: ${payload.settings.email || '-'}`;
-  doc.text(metaLine, pageWidth / 2 + 5, y + 15, { align: 'center', maxWidth: contentWidth - 22 });
-
-  // Double border Kop Surat
-  y += 18.5;
-  doc.setDrawColor(15, 23, 42);
-  doc.setLineWidth(0.8);
-  doc.line(marginX, y, pageWidth - marginX, y);
-  doc.setLineWidth(0.25);
-  doc.line(marginX, y + 1.2, pageWidth - marginX, y + 1.2);
 
   // === 2. JUDUL DOKUMEN ===
   y += 8;
