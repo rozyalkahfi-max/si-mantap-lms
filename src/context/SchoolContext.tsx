@@ -27,7 +27,9 @@ import { SchoolStorage, CLASS_IDS, isTeacherBK, sanitizeScheduleItem, FullBackup
 import { useAuth } from './AuthContext';
 import {
   isSupabaseConfigured,
+  isRealtimeConnected,
   fetchAllSchoolCollections,
+  fetchSelectedSchoolCollections,
   fetchSingleSchoolCollection,
   hasNonEmptyCloudPayload,
   markCollectionSynced,
@@ -35,6 +37,7 @@ import {
   subscribeToSchoolStore,
   SchoolCollectionKey,
 } from '../lib/supabase';
+import { generateUniqueRecordId } from '../utils/collectionMergeEngine';
 import { normalizePersonName, resolveTeacherProfile } from '../utils/teacherScheduleHelper';
 import {
   showChromeNotification,
@@ -323,84 +326,117 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activity_logs: activityLogs,
   });
 
-  // Hydrate all 16 school collections from Supabase & subscribe to Realtime cross-device updates
+  const applyRemoteCollection = (key: SchoolCollectionKey, payload: unknown) => {
+    switch (key) {
+      case 'settings':
+        if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          setSettings((prev) => ({ ...prev, ...(payload as Partial<SchoolSettings>) }));
+        }
+        break;
+      case 'students':
+        if (Array.isArray(payload)) setStudents(payload as Student[]);
+        break;
+      case 'teachers':
+        if (Array.isArray(payload)) {
+          setTeachers(payload as Teacher[]);
+        }
+        break;
+      case 'classes':
+        if (Array.isArray(payload)) setClasses(payload as ClassRoom[]);
+        break;
+      case 'subjects':
+        if (Array.isArray(payload)) setSubjects(payload as Subject[]);
+        break;
+      case 'schedules':
+        if (Array.isArray(payload)) setSchedules((payload as ScheduleItem[]).map(sanitizeScheduleItem));
+        break;
+      case 'attendance_sessions':
+        if (Array.isArray(payload)) setAttendanceSessions(payload as AttendanceSession[]);
+        break;
+      case 'grades':
+        if (Array.isArray(payload)) setGrades(payload as StudentGrade[]);
+        break;
+      case 'daily_scores':
+        if (Array.isArray(payload)) setDailyScores(payload as DailyScoreRecord[]);
+        break;
+      case 'violations':
+        if (Array.isArray(payload)) setViolations(payload as ViolationRecord[]);
+        break;
+      case 'violation_rules':
+        if (Array.isArray(payload)) setViolationRules(payload as ViolationRule[]);
+        break;
+      case 'counseling':
+        if (Array.isArray(payload)) setCounselingRecords(payload as CounselingRecord[]);
+        break;
+      case 'bk_assignments':
+        if (Array.isArray(payload)) setBkAssignments(payload as BKAssignment[]);
+        break;
+      case 'attitudes':
+        if (Array.isArray(payload)) setAttitudes(payload as AttitudeAssessment[]);
+        break;
+      case 'notifications':
+        if (Array.isArray(payload)) setNotifications(payload as SystemNotification[]);
+        break;
+      case 'picket_schedules':
+        if (Array.isArray(payload)) setPicketSchedules(payload as PicketScheduleItem[]);
+        break;
+      case 'picket_journals':
+        if (Array.isArray(payload)) setPicketJournals(payload as PicketJournalEntry[]);
+        break;
+      case 'gate_picket_schedules':
+        if (Array.isArray(payload)) setGatePicketSchedules(payload as GatePicketScheduleItem[]);
+        break;
+      case 'activity_logs':
+        if (Array.isArray(payload)) setActivityLogs(payload as ActivityLog[]);
+        break;
+      default:
+        break;
+    }
+  };
+
+  // STAGE 1 (Pre-Login): Lightweight fetch of ONLY `settings` + `users` (shared deduplicated HTTP call with AuthContext).
+  // Prevents 51 browsers on the login screen from downloading all 19 tables or opening WebSockets prematurely!
   useEffect(() => {
     if (!isSupabaseConfigured) {
       cloudReadyRef.current = true;
       return;
     }
+    if (currentUser) return;
+
+    let cancelled = false;
+    (async () => {
+      const boot = await fetchSelectedSchoolCollections(['settings', 'users']);
+      if (cancelled || !boot) return;
+      if (hasNonEmptyCloudPayload('settings', boot.settings)) {
+        markCollectionSynced('settings', boot.settings);
+        applyRemoteCollection('settings', boot.settings);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id]);
+
+  // STAGE 2 (Post-Login): Hydrate all school collections with anti-thundering-herd jitter & attach single shared Realtime channel
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      cloudReadyRef.current = true;
+      return;
+    }
+    if (!currentUser) return;
 
     let cancelled = false;
 
-    const applyRemoteCollection = (key: SchoolCollectionKey, payload: unknown) => {
-      switch (key) {
-        case 'settings':
-          if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-            setSettings((prev) => ({ ...prev, ...(payload as Partial<SchoolSettings>) }));
-          }
-          break;
-        case 'students':
-          if (Array.isArray(payload)) setStudents(payload as Student[]);
-          break;
-        case 'teachers':
-          if (Array.isArray(payload)) {
-            setTeachers(payload as Teacher[]);
-          }
-          break;
-        case 'classes':
-          if (Array.isArray(payload)) setClasses(payload as ClassRoom[]);
-          break;
-        case 'subjects':
-          if (Array.isArray(payload)) setSubjects(payload as Subject[]);
-          break;
-        case 'schedules':
-          if (Array.isArray(payload)) setSchedules((payload as ScheduleItem[]).map(sanitizeScheduleItem));
-          break;
-        case 'attendance_sessions':
-          if (Array.isArray(payload)) setAttendanceSessions(payload as AttendanceSession[]);
-          break;
-        case 'grades':
-          if (Array.isArray(payload)) setGrades(payload as StudentGrade[]);
-          break;
-        case 'daily_scores':
-          if (Array.isArray(payload)) setDailyScores(payload as DailyScoreRecord[]);
-          break;
-        case 'violations':
-          if (Array.isArray(payload)) setViolations(payload as ViolationRecord[]);
-          break;
-        case 'violation_rules':
-          if (Array.isArray(payload)) setViolationRules(payload as ViolationRule[]);
-          break;
-        case 'counseling':
-          if (Array.isArray(payload)) setCounselingRecords(payload as CounselingRecord[]);
-          break;
-        case 'bk_assignments':
-          if (Array.isArray(payload)) setBkAssignments(payload as BKAssignment[]);
-          break;
-        case 'attitudes':
-          if (Array.isArray(payload)) setAttitudes(payload as AttitudeAssessment[]);
-          break;
-        case 'notifications':
-          if (Array.isArray(payload)) setNotifications(payload as SystemNotification[]);
-          break;
-        case 'picket_schedules':
-          if (Array.isArray(payload)) setPicketSchedules(payload as PicketScheduleItem[]);
-          break;
-        case 'picket_journals':
-          if (Array.isArray(payload)) setPicketJournals(payload as PicketJournalEntry[]);
-          break;
-        case 'gate_picket_schedules':
-          if (Array.isArray(payload)) setGatePicketSchedules(payload as GatePicketScheduleItem[]);
-          break;
-        case 'activity_logs':
-          if (Array.isArray(payload)) setActivityLogs(payload as ActivityLog[]);
-          break;
-        default:
-          break;
-      }
-    };
+    const hydrateAll = async () => {
+      // Spread 51 simultaneous logins cleanly across ~0.1–0.9s while rendering cached local data immediately in 0ms
+      const hasWarmCache = initialLocalSnapshotRef.current.students.length > 0;
+      const staggerMs = hasWarmCache
+        ? 120 + Math.floor(Math.random() * 780)
+        : 40 + Math.floor(Math.random() * 260);
+      await new Promise((resolve) => setTimeout(resolve, staggerMs));
+      if (cancelled) return;
 
-    (async () => {
       const cloudCollections = await fetchAllSchoolCollections();
       if (cancelled) return;
 
@@ -449,7 +485,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       cloudReadyRef.current = true;
-    })();
+    };
+
+    void hydrateAll();
 
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key === 'users') return;
@@ -460,24 +498,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cancelled = true;
       unsubscribe();
     };
-  }, []);
-
-  // Keep classes student counts synced with actual students state
-  useEffect(() => {
-    const counts: Record<string, number> = {};
-    students.forEach((s) => {
-      counts[s.classId] = (counts[s.classId] || 0) + 1;
-    });
-
-    setClasses((prev) => {
-      const needsUpdate = prev.some((c) => c.studentCount !== (counts[c.classId] || 0));
-      if (!needsUpdate) return prev;
-      return prev.map((c) => ({
-        ...c,
-        studentCount: counts[c.classId] || 0,
-      }));
-    });
-  }, [students]);
+  }, [currentUser?.id]);
 
   const syncActor = currentUser?.username || 'system';
 
@@ -559,30 +580,47 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (cloudReadyRef.current) scheduleCollectionSync('activity_logs', activityLogs, syncActor);
   }, [activityLogs]);
 
-  // Register lightweight Service Worker for Chrome mobile notifications & poll notifications every 15s as safety fallback
+  // Register lightweight Service Worker for Chrome mobile notifications & smart adaptive fallback polling
+  // When Realtime WebSocket is connected, only poll gently every ~90-120s instead of hammering Supabase every 15s!
   useEffect(() => {
     if (!currentUser) return;
     void registerNotificationServiceWorker();
 
     if (!isSupabaseConfigured) return;
-    const poll = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const remoteNotifs = await fetchSingleSchoolCollection('notifications');
-      if (Array.isArray(remoteNotifs)) {
-        markCollectionSynced('notifications', remoteNotifs);
-        setNotifications(remoteNotifs as SystemNotification[]);
-      }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const connected = isRealtimeConnected();
+      const baseMs = connected ? 95000 : 32000;
+      const jitterMs = Math.floor(Math.random() * 25000);
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          const remoteNotifs = await fetchSingleSchoolCollection('notifications');
+          if (!cancelled && Array.isArray(remoteNotifs)) {
+            markCollectionSynced('notifications', remoteNotifs);
+            setNotifications(remoteNotifs as SystemNotification[]);
+          }
+        }
+        scheduleNext();
+      }, baseMs + jitterMs);
     };
 
-    const timer = setInterval(() => {
-      void poll();
-    }, 15000);
+    scheduleNext();
 
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [currentUser?.id]);
 
-  // Self-healing check: purge any non-BK teachers from bkAssignments and clear accidental isBK flags
+  // Self-healing check: purge any non-BK teachers from bkAssignments (Admin only to avoid 51-user mount write storms)
   useEffect(() => {
+    if (activeRole !== 'admin_operator' || !cloudReadyRef.current) return;
+
     let teachersNeedUpdate = false;
     const sanitizedTeachers = teachers.map((t) => {
       if (!isTeacherBK(t) && (t.isBK || (t.bkClasses && t.bkClasses.length > 0))) {
@@ -617,13 +655,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       setBkAssignments(cleanedAssignments);
     }
-  }, [teachers, bkAssignments]);
+  }, [activeRole, teachers, bkAssignments]);
 
   const logAction = (action: string, category: any, details: string) => {
     const userName = currentUser?.name || 'Sistem';
     const userRole = activeRole || 'admin_operator';
     const newLog: ActivityLog = {
-      id: `LOG${Date.now()}`,
+      id: generateUniqueRecordId('LOG'),
       timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
       userName,
       userRole,
@@ -684,6 +722,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteAllStudents = () => {
     const total = students.length;
     setStudents([]);
+    scheduleCollectionSync('students', [], syncActor, { immediate: true, replaceAll: true });
     logAction('Hapus Seluruh Data Siswa', 'Master', `Mengosongkan seluruh basis data siswa (${total} siswa dihapus).`);
   };
 
@@ -915,6 +954,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteAllTeachers = () => {
     const removableCount = teachers.length;
     setTeachers([]);
+    scheduleCollectionSync('teachers', [], syncActor, { immediate: true, replaceAll: true });
     replaceAllUsers([]);
     logAction('Hapus Seluruh Data Guru', 'Master', `Menghapus seluruh data guru (${removableCount} tenaga pendidik).`);
   };
@@ -1275,6 +1315,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteAllSubjects = () => {
     const total = subjects.length;
     setSubjects([]);
+    scheduleCollectionSync('subjects', [], syncActor, { immediate: true, replaceAll: true });
     logAction('Hapus Seluruh Mata Pelajaran', 'Master', `Menghapus seluruh ${total} mata pelajaran.`);
   };
 
@@ -1384,6 +1425,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteAllSchedules = () => {
     const total = schedules.length;
     setSchedules([]);
+    scheduleCollectionSync('schedules', [], syncActor, { immediate: true, replaceAll: true });
     logAction('Hapus Seluruh Jadwal', 'Master', `Menghapus seluruh jadwal pembelajaran (${total} sesi).`);
   };
 
@@ -1422,33 +1464,29 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { added };
   };
 
-  // Attendance
+  // Attendance (functional updater + collision-proof ID so concurrent teacher uploads never overwrite each other)
   const saveAttendanceSession = (sessionData: Omit<AttendanceSession, 'id' | 'submittedAt'>) => {
-    const existingIdx = attendanceSessions.findIndex(
-      (a) => a.scheduleId === sessionData.scheduleId && a.date === sessionData.date
-    );
-
     const now = new Date().toISOString();
-    let updatedSessions: AttendanceSession[];
-
-    if (existingIdx >= 0) {
-      const updated = {
-        ...attendanceSessions[existingIdx],
-        ...sessionData,
-        submittedAt: now,
-      };
-      updatedSessions = [...attendanceSessions];
-      updatedSessions[existingIdx] = updated;
-    } else {
+    setAttendanceSessions((prev) => {
+      const existingIdx = prev.findIndex(
+        (a) => a.scheduleId === sessionData.scheduleId && a.date === sessionData.date
+      );
+      if (existingIdx >= 0) {
+        const next = [...prev];
+        next[existingIdx] = {
+          ...next[existingIdx],
+          ...sessionData,
+          submittedAt: now,
+        };
+        return next;
+      }
       const newSession: AttendanceSession = {
         ...sessionData,
-        id: `ATT_SES_${Date.now()}`,
+        id: generateUniqueRecordId('ATT_SES'),
         submittedAt: now,
       };
-      updatedSessions = [newSession, ...attendanceSessions];
-    }
-
-    setAttendanceSessions(updatedSessions);
+      return [newSession, ...prev];
+    });
     logAction('Simpan Presensi Kelas', 'Absensi', `Presensi Kelas ${sessionData.classId} (${sessionData.subjectName}) tanggal ${sessionData.date} berhasil disimpan.`);
   };
 
@@ -1456,7 +1494,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return attendanceSessions.find((s) => s.scheduleId === scheduleId && s.date === date);
   };
 
-  // Grades
+  // Grades (functional updater + collision-proof ID)
   const saveStudentGrade = (gradeData: Omit<StudentGrade, 'id' | 'finalScore' | 'letterGrade' | 'status'>) => {
     const sc = gradeData.scores;
     // Default standard weights: Tugas 15%, Kuis 10%, Praktik 15%, Proyek 15%, PH 15%, PTS 15%, PAS 15% = 100%
@@ -1478,12 +1516,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const status: 'Tuntas' | 'Belum Tuntas' = finalScore >= 75 ? 'Tuntas' : 'Belum Tuntas';
 
-    const existingIdx = grades.findIndex(
-      (g) => g.studentId === gradeData.studentId && g.subjectCode === gradeData.subjectCode && g.semester === gradeData.semester
-    );
-
-    if (existingIdx >= 0) {
-      setGrades((prev) => {
+    setGrades((prev) => {
+      const existingIdx = prev.findIndex(
+        (g) =>
+          g.studentId === gradeData.studentId &&
+          g.subjectCode === gradeData.subjectCode &&
+          g.semester === gradeData.semester &&
+          g.academicYear === gradeData.academicYear
+      );
+      if (existingIdx >= 0) {
         const next = [...prev];
         next[existingIdx] = {
           ...next[existingIdx],
@@ -1493,17 +1534,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           status,
         };
         return next;
-      });
-    } else {
+      }
       const newGrade: StudentGrade = {
         ...gradeData,
-        id: `GRD${Date.now()}`,
+        id: generateUniqueRecordId('GRD'),
         finalScore,
         letterGrade,
         status,
       };
-      setGrades((prev) => [...prev, newGrade]);
-    }
+      return [...prev, newGrade];
+    });
 
     logAction('Simpan Nilai Siswa', 'Nilai', `Nilai ${gradeData.studentName} Mapel ${gradeData.subjectCode}: Akhir ${finalScore} (${letterGrade})`);
   };
@@ -1545,7 +1585,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           next[idx] = { ...next[idx], ...g, scores: sc, finalScore, letterGrade, status } as StudentGrade;
         } else {
           next.push({
-            id: `GRD${Date.now()}_${Math.random()}`,
+            id: generateUniqueRecordId('GRD'),
             studentId: g.studentId,
             studentName: g.studentName || '',
             classId: g.classId || '',
@@ -1886,13 +1926,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const addViolation = (recordData: Omit<ViolationRecord, 'id'>) => {
-    const newId = `VIO${Date.now()}`;
+    const newId = generateUniqueRecordId('VIO');
     const newViolation: ViolationRecord = { ...recordData, id: newId };
-    const updatedViolations = [newViolation, ...violations];
-    setViolations(updatedViolations);
+    setViolations((prev) => [newViolation, ...prev]);
 
     // Calculate new total points for this student
-    const newTotal = updatedViolations
+    const newTotal = [newViolation, ...violations]
       .filter((v) => v.studentId === recordData.studentId)
       .reduce((sum, v) => sum + v.points, 0);
 
@@ -2048,14 +2087,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Counseling BK records
   // When counseling is completed ('Selesai'), automatic notification sent to Kepala Sekolah
   const addCounselingRecord = (recordData: Omit<CounselingRecord, 'id'>) => {
-    const newId = `CSL${Date.now()}`;
+    const newId = generateUniqueRecordId('CSL');
     const newRecord: CounselingRecord = { ...recordData, id: newId };
     setCounselingRecords((prev) => [newRecord, ...prev]);
     logAction('Catat Pembinaan BK', 'BK', `Pencatatan pembinaan siswa ${recordData.studentName} status: ${recordData.status}`);
 
     if (recordData.status === 'Selesai') {
       const kepsekNotif: SystemNotification = {
-        id: `NOTIF_KEPSEK_RESOLVED_${Date.now()}`,
+        id: generateUniqueRecordId('NOTIF_KEPSEK_RESOLVED'),
         title: `Laporan Bimbingan Selesai: ${recordData.studentName}`,
         message: `Pembinaan siswa ${recordData.studentName} (Kelas ${recordData.classId}) telah diselesaikan oleh ${recordData.counselorName}. Tindak lanjut: ${recordData.followUp || 'Pemantauan berkala'}.`,
         type: 'info',
@@ -2078,7 +2117,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (updates.status === 'Selesai' && current) {
       const kepsekNotif: SystemNotification = {
-        id: `NOTIF_KEPSEK_RESOLVED_${Date.now()}`,
+        id: generateUniqueRecordId('NOTIF_KEPSEK_RESOLVED'),
         title: `Laporan Bimbingan Selesai: ${current.studentName}`,
         message: `Pembinaan siswa ${current.studentName} (Kelas ${current.classId}) telah diselesaikan oleh ${current.counselorName}. Tindak lanjut: ${updates.followUp || current.followUp || 'Selesai dan tertib'}.`,
         type: 'info',
@@ -2138,7 +2177,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const newRecord: AttitudeAssessment = {
         ...data,
-        id: `ATT_${Date.now()}`,
+        id: generateUniqueRecordId('ATT'),
       };
       return [newRecord, ...prev];
     });
@@ -2149,16 +2188,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addNotification = (notif: Omit<SystemNotification, 'id' | 'createdAt' | 'read'>) => {
     const created: SystemNotification = {
       ...notif,
-      id: `NOTIF_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: generateUniqueRecordId('NOTIF'),
       createdAt: new Date().toISOString(),
       read: false,
     };
     setNotifications((prev) => {
-      const next = [created, ...prev].slice(0, 200);
+      const next = [created, ...prev].slice(0, 150);
       SchoolStorage.saveNotifications(next);
       if (cloudReadyRef.current) {
-        // Immediate push to Supabase so teacher Chrome mobile gets warning within ~1 second
-        scheduleCollectionSync('notifications', next, syncActor, true);
+        // Immediate atomic push to Supabase so teacher Chrome mobile gets warning within ~1 second
+        scheduleCollectionSync('notifications', next, syncActor, { immediate: true });
       }
       return next;
     });
@@ -2349,6 +2388,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteAllPicketSchedules = () => {
     const count = picketSchedules.length;
     setPicketSchedules([]);
+    scheduleCollectionSync('picket_schedules', [], syncActor, { immediate: true, replaceAll: true });
     logAction('Kosongkan Jadwal Piket', 'Piket', `Menghapus seluruh ${count} entri master jadwal piket guru.`);
   };
 
@@ -2358,13 +2398,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ) => {
     const prepared: PicketScheduleItem[] = items.map((item, idx) => ({
       ...item,
-      id: `PKT_IMP_${Date.now()}_${idx}`,
+      id: `${generateUniqueRecordId('PKT_IMP')}_${idx}`,
       academicYear: item.academicYear || settings.activeAcademicYear,
       semester: item.semester || settings.activeSemester,
     }));
 
     if (mode === 'replace') {
       setPicketSchedules(prepared);
+      scheduleCollectionSync('picket_schedules', prepared, syncActor, { immediate: true, replaceAll: true });
     } else {
       setPicketSchedules((prev) => {
         const existingKeys = new Set(
@@ -2405,7 +2446,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const newEntry: PicketJournalEntry = {
       ...entry,
-      id: `PKTJ_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: generateUniqueRecordId('PKTJ'),
       violationId: createdViolationId,
       createdAt: new Date().toISOString(),
     };
@@ -2536,6 +2577,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteAllGatePicketSchedules = () => {
     const count = gatePicketSchedules.length;
     setGatePicketSchedules([]);
+    scheduleCollectionSync('gate_picket_schedules', [], syncActor, { immediate: true, replaceAll: true });
     logAction(
       'Kosongkan Master Piket Gerbang',
       'Piket',
@@ -2549,14 +2591,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ) => {
     const prepared: GatePicketScheduleItem[] = items.map((item, idx) => ({
       ...item,
-      id: `GATE_IMP_${Date.now()}_${idx}`,
+      id: `${generateUniqueRecordId('GATE_IMP')}_${idx}`,
       monthKey: item.monthKey || item.date.slice(0, 7),
       academicYear: item.academicYear || settings.activeAcademicYear,
       semester: item.semester || settings.activeSemester,
     }));
 
     if (mode === 'replace') {
-      setGatePicketSchedules(prepared.sort((a, b) => a.date.localeCompare(b.date)));
+      const sorted = prepared.sort((a, b) => a.date.localeCompare(b.date));
+      setGatePicketSchedules(sorted);
+      scheduleCollectionSync('gate_picket_schedules', sorted, syncActor, { immediate: true, replaceAll: true });
     } else if (mode === 'replace_months') {
       const targetMonths = new Set(prepared.map((p) => p.monthKey));
       setGatePicketSchedules((prev) =>
@@ -2640,26 +2684,85 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return res;
       }
 
-      // Update in-memory states immediately
-      if (parsed.settings) setSettings(parsed.settings);
-      if (Array.isArray(parsed.teachers)) setTeachers(parsed.teachers);
-      if (Array.isArray(parsed.students)) setStudents(parsed.students);
-      if (Array.isArray(parsed.classes)) setClasses(parsed.classes);
-      if (Array.isArray(parsed.subjects)) setSubjects(parsed.subjects);
-      if (Array.isArray(parsed.schedules)) setSchedules(parsed.schedules.map(sanitizeScheduleItem));
-      if (Array.isArray(parsed.attendanceSessions)) setAttendanceSessions(parsed.attendanceSessions);
-      if (Array.isArray(parsed.grades)) setGrades(parsed.grades);
-      if (Array.isArray(parsed.violations)) setViolations(parsed.violations);
-      if (Array.isArray(parsed.violationRules)) setViolationRules(parsed.violationRules);
-      if (Array.isArray(parsed.dailyScores)) setDailyScores(parsed.dailyScores);
-      if (Array.isArray(parsed.counselingRecords)) setCounselingRecords(parsed.counselingRecords);
-      if (Array.isArray(parsed.bkAssignments)) setBkAssignments(parsed.bkAssignments);
-      if (Array.isArray(parsed.attitudes)) setAttitudes(parsed.attitudes);
-      if (Array.isArray(parsed.notifications)) setNotifications(parsed.notifications);
-      if (Array.isArray(parsed.picketSchedules)) setPicketSchedules(parsed.picketSchedules);
-      if (Array.isArray(parsed.picketJournals)) setPicketJournals(parsed.picketJournals);
-      if (Array.isArray(parsed.gatePicketSchedules)) setGatePicketSchedules(parsed.gatePicketSchedules);
-      if (Array.isArray(parsed.activityLogs)) setActivityLogs(parsed.activityLogs);
+      // Update in-memory states immediately and force authoritative full-replace sync to cloud
+      const syncFull = { immediate: true, replaceAll: true } as const;
+      if (parsed.settings) {
+        setSettings(parsed.settings);
+        scheduleCollectionSync('settings', parsed.settings, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.teachers)) {
+        setTeachers(parsed.teachers);
+        scheduleCollectionSync('teachers', parsed.teachers, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.students)) {
+        setStudents(parsed.students);
+        scheduleCollectionSync('students', parsed.students, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.classes)) {
+        setClasses(parsed.classes);
+        scheduleCollectionSync('classes', parsed.classes, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.subjects)) {
+        setSubjects(parsed.subjects);
+        scheduleCollectionSync('subjects', parsed.subjects, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.schedules)) {
+        const cleanSch = parsed.schedules.map(sanitizeScheduleItem);
+        setSchedules(cleanSch);
+        scheduleCollectionSync('schedules', cleanSch, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.attendanceSessions)) {
+        setAttendanceSessions(parsed.attendanceSessions);
+        scheduleCollectionSync('attendance_sessions', parsed.attendanceSessions, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.grades)) {
+        setGrades(parsed.grades);
+        scheduleCollectionSync('grades', parsed.grades, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.violations)) {
+        setViolations(parsed.violations);
+        scheduleCollectionSync('violations', parsed.violations, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.violationRules)) {
+        setViolationRules(parsed.violationRules);
+        scheduleCollectionSync('violation_rules', parsed.violationRules, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.dailyScores)) {
+        setDailyScores(parsed.dailyScores);
+        scheduleCollectionSync('daily_scores', parsed.dailyScores, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.counselingRecords)) {
+        setCounselingRecords(parsed.counselingRecords);
+        scheduleCollectionSync('counseling', parsed.counselingRecords, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.bkAssignments)) {
+        setBkAssignments(parsed.bkAssignments);
+        scheduleCollectionSync('bk_assignments', parsed.bkAssignments, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.attitudes)) {
+        setAttitudes(parsed.attitudes);
+        scheduleCollectionSync('attitudes', parsed.attitudes, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.notifications)) {
+        setNotifications(parsed.notifications);
+        scheduleCollectionSync('notifications', parsed.notifications, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.picketSchedules)) {
+        setPicketSchedules(parsed.picketSchedules);
+        scheduleCollectionSync('picket_schedules', parsed.picketSchedules, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.picketJournals)) {
+        setPicketJournals(parsed.picketJournals);
+        scheduleCollectionSync('picket_journals', parsed.picketJournals, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.gatePicketSchedules)) {
+        setGatePicketSchedules(parsed.gatePicketSchedules);
+        scheduleCollectionSync('gate_picket_schedules', parsed.gatePicketSchedules, syncActor, syncFull);
+      }
+      if (Array.isArray(parsed.activityLogs)) {
+        setActivityLogs(parsed.activityLogs);
+        scheduleCollectionSync('activity_logs', parsed.activityLogs, syncActor, syncFull);
+      }
       if (Array.isArray(parsed.users)) replaceAllUsers(parsed.users);
 
       logAction(
@@ -2749,59 +2852,61 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activity_logs: 0,
     };
 
+    const fullResetOpts = { immediate: true, replaceAll: true } as const;
+
     if (selected.has('attendance_sessions')) {
       clearedCounts.attendance_sessions = attendanceSessions.length;
       SchoolStorage.saveAttendanceSessions([]);
       setAttendanceSessions([]);
-      scheduleCollectionSync('attendance_sessions', [], syncActor, true);
+      scheduleCollectionSync('attendance_sessions', [], syncActor, fullResetOpts);
     }
     if (selected.has('grades')) {
       clearedCounts.grades = grades.length;
       SchoolStorage.saveGrades([]);
       setGrades([]);
-      scheduleCollectionSync('grades', [], syncActor, true);
+      scheduleCollectionSync('grades', [], syncActor, fullResetOpts);
     }
     if (selected.has('daily_scores')) {
       clearedCounts.daily_scores = dailyScores.length;
       SchoolStorage.saveDailyScores([]);
       setDailyScores([]);
-      scheduleCollectionSync('daily_scores', [], syncActor, true);
+      scheduleCollectionSync('daily_scores', [], syncActor, fullResetOpts);
     }
     if (selected.has('picket_journals')) {
       clearedCounts.picket_journals = picketJournals.length;
       SchoolStorage.savePicketJournals([]);
       setPicketJournals([]);
-      scheduleCollectionSync('picket_journals', [], syncActor, true);
+      scheduleCollectionSync('picket_journals', [], syncActor, fullResetOpts);
     }
     if (selected.has('attitudes')) {
       clearedCounts.attitudes = attitudes.length;
       SchoolStorage.saveAttitudes([]);
       setAttitudes([]);
-      scheduleCollectionSync('attitudes', [], syncActor, true);
+      scheduleCollectionSync('attitudes', [], syncActor, fullResetOpts);
     }
     if (selected.has('violations')) {
       clearedCounts.violations = violations.length;
       SchoolStorage.saveViolations([]);
       setViolations([]);
-      scheduleCollectionSync('violations', [], syncActor, true);
+      scheduleCollectionSync('violations', [], syncActor, fullResetOpts);
     }
     if (selected.has('counseling')) {
       clearedCounts.counseling = counselingRecords.length;
       SchoolStorage.saveCounselingRecords([]);
       setCounselingRecords([]);
-      scheduleCollectionSync('counseling', [], syncActor, true);
+      scheduleCollectionSync('counseling', [], syncActor, fullResetOpts);
     }
     if (selected.has('notifications')) {
       clearedCounts.notifications = notifications.length;
       SchoolStorage.saveNotifications([]);
       setNotifications([]);
-      scheduleCollectionSync('notifications', [], syncActor, true);
+      scheduleCollectionSync('notifications', [], syncActor, fullResetOpts);
     }
     if (selected.has('activity_logs')) {
       clearedCounts.activity_logs = activityLogs.length;
       SchoolStorage.saveActivityLogs([]);
       setActivityLogs([]);
-      scheduleCollectionSync('activity_logs', [], syncActor, true);
+      scheduleCollectionSync('activity_logs', [], syncActor, fullResetOpts);
     }
 
     if (options?.switchToSemester || options?.academicYear) {
@@ -2812,7 +2917,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeAcademicYear: options.academicYear || prev.activeAcademicYear,
         };
         SchoolStorage.saveSettings(nextSettings);
-        scheduleCollectionSync('settings', nextSettings, syncActor, true);
+        scheduleCollectionSync('settings', nextSettings, syncActor, { immediate: true });
         return nextSettings;
       });
     }
@@ -2833,6 +2938,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const clearAllExceptAdmin = () => {
+    const fullResetOpts = { immediate: true, replaceAll: true } as const;
     SchoolStorage.clearAllDataExceptAdmin();
     setStudents([]);
     setTeachers([]);
@@ -2853,6 +2959,30 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setGatePicketSchedules([]);
     replaceAllUsers([]);
     setActivityLogs([]);
+    (
+      [
+        'students',
+        'teachers',
+        'classes',
+        'subjects',
+        'schedules',
+        'attendance_sessions',
+        'grades',
+        'violations',
+        'violation_rules',
+        'daily_scores',
+        'counseling',
+        'bk_assignments',
+        'attitudes',
+        'notifications',
+        'picket_schedules',
+        'picket_journals',
+        'gate_picket_schedules',
+        'activity_logs',
+      ] as SchoolCollectionKey[]
+    ).forEach((k) => {
+      scheduleCollectionSync(k, [], syncActor, fullResetOpts);
+    });
   };
 
   return (

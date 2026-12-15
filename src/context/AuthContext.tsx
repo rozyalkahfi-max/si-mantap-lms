@@ -6,6 +6,7 @@ import {
   supabase,
   isSupabaseConfigured,
   fetchSingleSchoolCollection,
+  fetchSelectedSchoolCollections,
   markCollectionSynced,
   scheduleCollectionSync,
   subscribeToSchoolStore,
@@ -310,6 +311,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const cloudUsersReadyRef = useRef<boolean>(false);
   const initialUsersRef = useRef<UserAccount[]>(allUsers);
+  const loginInFlightRef = useRef<boolean>(false);
 
   // Clean up any legacy persistent localStorage tokens from older builds
   useEffect(() => {
@@ -402,7 +404,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [currentUser, activeRole, showPortalSelector, isAuthInitializing]);
 
-  // Hydrate school user accounts from Supabase & listen for realtime updates across devices
+  // Hydrate school user accounts from Supabase with shared lightweight batch fetch (no WebSocket opened before login!)
   useEffect(() => {
     if (!isSupabaseConfigured) {
       cloudUsersReadyRef.current = true;
@@ -411,18 +413,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let cancelled = false;
     (async () => {
-      const cloudUsers = await fetchSingleSchoolCollection('users');
+      // Shares the exact same in-flight HTTP call with SchoolContext's login-screen settings fetch!
+      const bootData = await fetchSelectedSchoolCollections(['settings', 'users']);
       if (cancelled) return;
 
+      const cloudUsers = bootData?.users;
       if (Array.isArray(cloudUsers)) {
         const typedUsers = cloudUsers as UserAccount[];
         const deduped = deduplicateUsers(typedUsers);
-        if (deduped.length !== typedUsers.length) {
-          // Self-heal duplicate user rows in Supabase automatically
-          scheduleCollectionSync('users', deduped, 'system', true);
-        } else {
-          markCollectionSynced('users', deduped);
-        }
+        // Never trigger unauthenticated write storms from 51 login screens; just mark synced cleanly
+        markCollectionSynced('users', deduped);
         setAllUsers(deduped);
         setCurrentUser((prev) => {
           if (!prev || prev.authProvider === 'supabase') return prev;
@@ -436,6 +436,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       cloudUsersReadyRef.current = true;
     })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Only attach to the shared Realtime channel AFTER user logs in (saves 51 idle WebSockets on the login page!)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !currentUser) return;
 
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key !== 'users' || !Array.isArray(payload)) return;
@@ -452,10 +461,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => {
-      cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [currentUser?.id]);
 
   useEffect(() => {
     try {
@@ -475,6 +483,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [currentUser, activeRole]);
 
   const login = async (
+    identifier: string,
+    password: string
+  ): Promise<{ success: boolean; message?: string }> => {
+    if (loginInFlightRef.current) {
+      return { success: false, message: 'Proses login sedang berlangsung, mohon tunggu sebentar...' };
+    }
+    loginInFlightRef.current = true;
+    try {
+      return await executeLogin(identifier, password);
+    } finally {
+      loginInFlightRef.current = false;
+    }
+  };
+
+  const executeLogin = async (
     identifier: string,
     password: string
   ): Promise<{ success: boolean; message?: string }> => {
@@ -587,20 +610,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let teachers = SchoolStorage.getTeachers();
     if (isSupabaseConfigured && teachers.length === 0) {
-      const [fetchedTeachers, fetchedClasses, fetchedSchedules] = await Promise.all([
-        fetchSingleSchoolCollection('teachers'),
-        fetchSingleSchoolCollection('classes'),
-        fetchSingleSchoolCollection('schedules'),
-      ]);
-      if (Array.isArray(fetchedTeachers) && fetchedTeachers.length > 0) {
-        teachers = fetchedTeachers as Teacher[];
-        SchoolStorage.saveTeachers(teachers);
-      }
-      if (Array.isArray(fetchedClasses) && fetchedClasses.length > 0) {
-        SchoolStorage.saveClasses(fetchedClasses);
-      }
-      if (Array.isArray(fetchedSchedules) && fetchedSchedules.length > 0) {
-        SchoolStorage.saveSchedules(fetchedSchedules);
+      // Single batched HTTP query instead of 3 parallel requests when a teacher logs in on a fresh device
+      const coldBoot = await fetchSelectedSchoolCollections(['teachers', 'classes', 'schedules']);
+      if (coldBoot) {
+        if (Array.isArray(coldBoot.teachers) && coldBoot.teachers.length > 0) {
+          teachers = coldBoot.teachers as Teacher[];
+          SchoolStorage.saveTeachers(teachers);
+        }
+        if (Array.isArray(coldBoot.classes) && coldBoot.classes.length > 0) {
+          SchoolStorage.saveClasses(coldBoot.classes);
+        }
+        if (Array.isArray(coldBoot.schedules) && coldBoot.schedules.length > 0) {
+          SchoolStorage.saveSchedules(coldBoot.schedules);
+        }
       }
     }
 
@@ -692,20 +714,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const safeSessionUser = stripSensitiveFields(updatedStoredUser);
     const hasMultiRole = safeSessionUser.availableRoles.length > 1;
 
-    // Ensure any prior Supabase Auth session is cleared when signing in as a school staff account
+    // Only sign out of Supabase Auth if a local Supabase session actually exists (ZERO network calls for staff logins!)
     if (isSupabaseConfigured && supabase) {
       try {
-        await supabase.auth.signOut();
+        const { data: existingSupa } = await supabase.auth.getSession();
+        if (existingSupa.session) {
+          await supabase.auth.signOut();
+        }
       } catch {}
     }
 
     setCurrentUser(safeSessionUser);
-    setAllUsers((prev) => {
-      const exists = prev.some((u) => u.id === updatedStoredUser.id);
-      return exists
-        ? prev.map((u) => (u.id === updatedStoredUser.id ? updatedStoredUser : u))
-        : [...prev, updatedStoredUser];
-    });
+
+    // IMPORTANT FOR 51+ SIMULTANEOUS LOGINS:
+    // Never write `lastLogin` to cloud `users` collection on every teacher login — doing so causes 51 simultaneous
+    // full-table writes + 5,000+ Realtime broadcasts in 1 second! Only persist `allUsers` if upgrading a legacy password hash.
+    if (upgradedHash) {
+      setAllUsers((prev) => {
+        const exists = prev.some((u) => u.id === updatedStoredUser.id);
+        return exists
+          ? prev.map((u) => (u.id === updatedStoredUser.id ? updatedStoredUser : u))
+          : [...prev, updatedStoredUser];
+      });
+    }
 
     SchoolStorage.logActivity(
       safeSessionUser.name,
@@ -883,7 +914,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const replaceAllUsers = (users: UserAccount[]) => {
-    setAllUsers(deduplicateUsers(users));
+    const deduped = deduplicateUsers(users);
+    setAllUsers(deduped);
+    if (cloudUsersReadyRef.current) {
+      scheduleCollectionSync('users', deduped, currentUser?.username || 'admin', {
+        immediate: true,
+        replaceAll: true,
+      });
+    }
   };
 
   const resetPassword = async (id: string): Promise<string> => {
