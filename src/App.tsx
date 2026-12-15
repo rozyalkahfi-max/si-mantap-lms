@@ -35,6 +35,7 @@ import { GuidanceReportView } from './components/views/GuidanceReportView';
 import { PicketView } from './components/views/PicketView';
 import { TeacherJournalRecapView } from './components/views/TeacherJournalRecapView';
 import { AdminPrintCenterView } from './components/views/AdminPrintCenterView';
+import { AdminDataResetView } from './components/views/AdminDataResetView';
 import { PortalSelectionModal } from './components/common/PortalSelectionModal';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { NotificationManagerBanner } from './components/common/NotificationManagerBanner';
@@ -181,6 +182,7 @@ const MainLayout: React.FC = () => {
       journal: 'Riwayat Pembelajaran & Jurnal KBM',
       realtime_reports: 'Laporan Realtime Masuk (Guru, Walas & BK)',
       admin_print_center: 'Pusat Cetak Resmi Terpadu (Guru Mapel, Walas & BK)',
+      admin_data_reset: 'Reset & Hapus Data Serahan (Persiapan Uji Coba / Semester Baru)',
       reports: 'Pusat Laporan & Data Sekolah',
       wali_reports: 'Laporan & Evaluasi Kelas Binaan',
       wali_notes: 'Catatan & Rekap Wali Kelas',
@@ -317,6 +319,11 @@ const MainLayout: React.FC = () => {
           return renderDefaultDashboard();
         }
         return <AdminPrintCenterView />;
+      case 'admin_data_reset':
+        if (activeRole !== 'admin_operator') {
+          return renderDefaultDashboard();
+        }
+        return <AdminDataResetView />;
       case 'wali_binaan_report':
         if (activeRole !== 'wali_kelas') {
           return renderDefaultDashboard();

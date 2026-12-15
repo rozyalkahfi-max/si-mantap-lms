@@ -48,6 +48,17 @@ interface ScheduleConflict {
   conflictType?: 'class_conflict' | 'teacher_conflict' | 'time_conflict';
 }
 
+export type OperationalDataCategory =
+  | 'attendance_sessions'
+  | 'grades'
+  | 'daily_scores'
+  | 'picket_journals'
+  | 'attitudes'
+  | 'violations'
+  | 'counseling'
+  | 'notifications'
+  | 'activity_logs';
+
 interface SchoolContextType {
   settings: SchoolSettings;
   updateSettings: (newSettings: Partial<SchoolSettings>) => void;
@@ -104,13 +115,16 @@ interface SchoolContextType {
 
   attendanceSessions: AttendanceSession[];
   saveAttendanceSession: (session: Omit<AttendanceSession, 'id' | 'submittedAt'>) => void;
+  deleteAttendanceSession: (id: string) => void;
   getAttendanceForSchedule: (scheduleId: string, date: string) => AttendanceSession | undefined;
 
   grades: StudentGrade[];
   saveStudentGrade: (grade: Omit<StudentGrade, 'id' | 'finalScore' | 'letterGrade' | 'status'>) => void;
   saveBatchGrades: (gradesList: Partial<StudentGrade>[]) => void;
+  deleteGrade: (id: string) => void;
   dailyScores: DailyScoreRecord[];
   saveDailyScoreBatch: (scores: DailyScoreRecord[]) => void;
+  deleteDailyScore: (id: string) => void;
 
   violations: ViolationRecord[];
   addViolation: (record: Omit<ViolationRecord, 'id'>) => void;
@@ -129,6 +143,7 @@ interface SchoolContextType {
   counselingRecords: CounselingRecord[];
   addCounselingRecord: (record: Omit<CounselingRecord, 'id'>) => void;
   updateCounselingRecord: (id: string, updates: Partial<CounselingRecord>) => void;
+  deleteCounselingRecord: (id: string) => void;
   priorityBkStudents: { student: Student; totalPoints: number; violations: ViolationRecord[]; latestCounseling?: CounselingRecord }[];
 
   bkAssignments: BKAssignment[];
@@ -142,11 +157,13 @@ interface SchoolContextType {
 
   attitudes: AttitudeAssessment[];
   saveAttitude: (attitude: Omit<AttitudeAssessment, 'id'>) => void;
+  deleteAttitude: (id: string) => void;
 
   notifications: SystemNotification[];
   visibleNotifications: SystemNotification[];
   addNotification: (notif: Omit<SystemNotification, 'id' | 'createdAt' | 'read'>) => void;
   markNotificationRead: (id: string) => void;
+  deleteNotification: (id: string) => void;
   unreadNotificationCount: number;
   latestIncomingAlert: SystemNotification | null;
   dismissIncomingAlert: () => void;
@@ -182,6 +199,10 @@ interface SchoolContextType {
 
   activityLogs: ActivityLog[];
   logAction: (action: string, category: any, details: string) => void;
+  resetOperationalData: (
+    categories: OperationalDataCategory[],
+    options?: { switchToSemester?: 'Ganjil' | 'Genap'; academicYear?: string }
+  ) => { clearedCounts: Record<OperationalDataCategory, number>; totalCleared: number };
   clearAllExceptAdmin: () => void;
 }
 
@@ -1973,7 +1994,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteViolation = (id: string) => {
     const target = violations.find((v) => v.id === id);
-    setViolations((prev) => prev.filter((v) => v.id !== id));
+    setViolations((prev) => {
+      const next = prev.filter((v) => v.id !== id);
+      SchoolStorage.saveViolations(next);
+      scheduleCollectionSync('violations', next, syncActor, true);
+      return next;
+    });
     logAction('Hapus Data Pelanggaran', 'Pelanggaran', `Menghapus pelanggaran ID ${id} (${target?.studentName})`);
   };
 
@@ -2435,7 +2461,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deletePicketJournal = (id: string) => {
     const target = picketJournals.find((j) => j.id === id);
-    setPicketJournals((prev) => prev.filter((entry) => entry.id !== id));
+    setPicketJournals((prev) => {
+      const next = prev.filter((entry) => entry.id !== id);
+      SchoolStorage.savePicketJournals(next);
+      scheduleCollectionSync('picket_journals', next, syncActor, true);
+      return next;
+    });
     logAction(
       'Hapus Jurnal Piket',
       'Piket',
@@ -2574,6 +2605,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notifications,
         picketSchedules,
         picketJournals,
+        gatePicketSchedules,
         activityLogs,
         users: allUsers,
       };
@@ -2641,6 +2673,165 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  const deleteAttendanceSession = (id: string) => {
+    setAttendanceSessions((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      SchoolStorage.saveAttendanceSessions(next);
+      scheduleCollectionSync('attendance_sessions', next, syncActor, true);
+      return next;
+    });
+    logAction('Hapus Jurnal KBM / Presensi', 'Absensi', `Menghapus 1 sesi jurnal pembelajaran & presensi (${id})`);
+  };
+
+  const deleteGrade = (id: string) => {
+    setGrades((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      SchoolStorage.saveGrades(next);
+      scheduleCollectionSync('grades', next, syncActor, true);
+      return next;
+    });
+    logAction('Hapus Data Nilai Mapel', 'Nilai', `Menghapus 1 entri nilai mata pelajaran (${id})`);
+  };
+
+  const deleteDailyScore = (id: string) => {
+    setDailyScores((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      SchoolStorage.saveDailyScores(next);
+      scheduleCollectionSync('daily_scores', next, syncActor, true);
+      return next;
+    });
+    logAction('Hapus Nilai Harian', 'Nilai', `Menghapus 1 entri nilai harian per tanggal (${id})`);
+  };
+
+  const deleteAttitude = (id: string) => {
+    setAttitudes((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      SchoolStorage.saveAttitudes(next);
+      scheduleCollectionSync('attitudes', next, syncActor, true);
+      return next;
+    });
+    logAction('Hapus Penilaian Sikap', 'Master', `Menghapus 1 entri penilaian sikap siswa (${id})`);
+  };
+
+  const deleteCounselingRecord = (id: string) => {
+    setCounselingRecords((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      SchoolStorage.saveCounselingRecords(next);
+      scheduleCollectionSync('counseling', next, syncActor, true);
+      return next;
+    });
+    logAction('Hapus Catatan Konseling BK', 'BK', `Menghapus 1 sesi konseling BK (${id})`);
+  };
+
+  const deleteNotification = (id: string) => {
+    setNotifications((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      SchoolStorage.saveNotifications(next);
+      scheduleCollectionSync('notifications', next, syncActor, true);
+      return next;
+    });
+  };
+
+  const resetOperationalData = (
+    categories: OperationalDataCategory[],
+    options?: { switchToSemester?: 'Ganjil' | 'Genap'; academicYear?: string }
+  ): { clearedCounts: Record<OperationalDataCategory, number>; totalCleared: number } => {
+    const selected = new Set<OperationalDataCategory>(categories);
+    const clearedCounts: Record<OperationalDataCategory, number> = {
+      attendance_sessions: 0,
+      grades: 0,
+      daily_scores: 0,
+      picket_journals: 0,
+      attitudes: 0,
+      violations: 0,
+      counseling: 0,
+      notifications: 0,
+      activity_logs: 0,
+    };
+
+    if (selected.has('attendance_sessions')) {
+      clearedCounts.attendance_sessions = attendanceSessions.length;
+      SchoolStorage.saveAttendanceSessions([]);
+      setAttendanceSessions([]);
+      scheduleCollectionSync('attendance_sessions', [], syncActor, true);
+    }
+    if (selected.has('grades')) {
+      clearedCounts.grades = grades.length;
+      SchoolStorage.saveGrades([]);
+      setGrades([]);
+      scheduleCollectionSync('grades', [], syncActor, true);
+    }
+    if (selected.has('daily_scores')) {
+      clearedCounts.daily_scores = dailyScores.length;
+      SchoolStorage.saveDailyScores([]);
+      setDailyScores([]);
+      scheduleCollectionSync('daily_scores', [], syncActor, true);
+    }
+    if (selected.has('picket_journals')) {
+      clearedCounts.picket_journals = picketJournals.length;
+      SchoolStorage.savePicketJournals([]);
+      setPicketJournals([]);
+      scheduleCollectionSync('picket_journals', [], syncActor, true);
+    }
+    if (selected.has('attitudes')) {
+      clearedCounts.attitudes = attitudes.length;
+      SchoolStorage.saveAttitudes([]);
+      setAttitudes([]);
+      scheduleCollectionSync('attitudes', [], syncActor, true);
+    }
+    if (selected.has('violations')) {
+      clearedCounts.violations = violations.length;
+      SchoolStorage.saveViolations([]);
+      setViolations([]);
+      scheduleCollectionSync('violations', [], syncActor, true);
+    }
+    if (selected.has('counseling')) {
+      clearedCounts.counseling = counselingRecords.length;
+      SchoolStorage.saveCounselingRecords([]);
+      setCounselingRecords([]);
+      scheduleCollectionSync('counseling', [], syncActor, true);
+    }
+    if (selected.has('notifications')) {
+      clearedCounts.notifications = notifications.length;
+      SchoolStorage.saveNotifications([]);
+      setNotifications([]);
+      scheduleCollectionSync('notifications', [], syncActor, true);
+    }
+    if (selected.has('activity_logs')) {
+      clearedCounts.activity_logs = activityLogs.length;
+      SchoolStorage.saveActivityLogs([]);
+      setActivityLogs([]);
+      scheduleCollectionSync('activity_logs', [], syncActor, true);
+    }
+
+    if (options?.switchToSemester || options?.academicYear) {
+      setSettings((prev) => {
+        const nextSettings: SchoolSettings = {
+          ...prev,
+          activeSemester: options.switchToSemester || prev.activeSemester,
+          activeAcademicYear: options.academicYear || prev.activeAcademicYear,
+        };
+        SchoolStorage.saveSettings(nextSettings);
+        scheduleCollectionSync('settings', nextSettings, syncActor, true);
+        return nextSettings;
+      });
+    }
+
+    const totalCleared = Object.values(clearedCounts).reduce((sum, count) => sum + count, 0);
+
+    // Only log action if activity_logs itself was NOT requested to be zeroed
+    if (!selected.has('activity_logs') && selected.size > 0) {
+      const labelList = Array.from(selected).join(', ');
+      logAction(
+        'Reset Data Serahan Transaksi',
+        'Pengaturan',
+        `Mengosongkan ${totalCleared} data kiriman (${labelList}). Data Master tetap aman terlindungi.`
+      );
+    }
+
+    return { clearedCounts, totalCleared };
+  };
+
   const clearAllExceptAdmin = () => {
     SchoolStorage.clearAllDataExceptAdmin();
     setStudents([]);
@@ -2668,6 +2859,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     <SchoolContext.Provider
       value={{
         clearAllExceptAdmin,
+        resetOperationalData,
         settings,
         updateSettings,
         exportDataBackup,
@@ -2720,12 +2912,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         importSchedulesBatch,
         attendanceSessions,
         saveAttendanceSession,
+        deleteAttendanceSession,
         getAttendanceForSchedule,
         grades,
         saveStudentGrade,
         saveBatchGrades,
+        deleteGrade,
         dailyScores,
         saveDailyScoreBatch,
+        deleteDailyScore,
         violations,
         addViolation,
         updateViolation,
@@ -2741,6 +2936,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         counselingRecords,
         addCounselingRecord,
         updateCounselingRecord,
+        deleteCounselingRecord,
         priorityBkStudents,
         bkAssignments,
         assignClassesToBK,
@@ -2752,10 +2948,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         getBKAssignedStudents,
         attitudes,
         saveAttitude,
+        deleteAttitude,
         notifications,
         visibleNotifications,
         addNotification,
         markNotificationRead,
+        deleteNotification,
         unreadNotificationCount,
         latestIncomingAlert,
         dismissIncomingAlert,

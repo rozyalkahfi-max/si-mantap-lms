@@ -26,6 +26,7 @@ import {
   FileDown,
   Shield,
   Printer,
+  RotateCcw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
@@ -69,7 +70,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     getBKAssignedStudents,
     picketSchedules,
     picketJournals,
+    attendanceSessions,
+    grades,
+    dailyScores,
+    attitudes,
+    violations,
+    counselingRecords,
   } = useSchool();
+
+  const totalOperationalSubmissions =
+    attendanceSessions.length +
+    grades.length +
+    dailyScores.length +
+    picketJournals.length +
+    attitudes.length +
+    violations.length +
+    counselingRecords.length;
 
   // Scoped BK priority count using resolved counselor identifier (works for teacherCode, username, id, or name)
   const bkIdentifier = currentUser?.teacherCode || currentUser?.username || currentUser?.id || currentUser?.name || '';
@@ -146,6 +162,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {
             title: 'Sistem & Konfigurasi',
             items: [
+              {
+                id: 'admin_data_reset',
+                label: 'Reset Data Serahan',
+                icon: RotateCcw,
+                badge: totalOperationalSubmissions || undefined,
+                badgeColor: 'bg-rose-600 text-white font-bold',
+              },
               { id: 'settings', label: 'Identitas Sekolah', icon: Settings },
               { id: 'activity', label: 'Riwayat Aktivitas', icon: History },
             ],

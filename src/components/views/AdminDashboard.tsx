@@ -34,6 +34,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
     picketSchedules,
     attendanceSessions,
     grades,
+    dailyScores,
     attitudes,
     violations,
     counselingRecords,
@@ -149,10 +150,10 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
           <button
             onClick={handleProtectedReset}
             className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-800/80 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-700 border border-slate-700 text-slate-400 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-            title="Pengosongan data dengan konfirmasi ketat"
+            title="Pengosongan seluruh data termasuk Data Master dengan konfirmasi ketat"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Data</span>
+            <span>Reset Total</span>
           </button>
         </div>
       </div>
@@ -290,6 +291,24 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
               </div>
             </div>
             <ArrowRight className="w-4 h-4 text-blue-600 group-hover:text-blue-800" />
+          </button>
+
+          <button
+            onClick={() => onNavigate('admin_data_reset')}
+            className="w-full p-3 rounded-lg border border-rose-200 bg-rose-50/60 hover:border-rose-500 hover:bg-rose-50 text-left transition-colors flex items-center justify-between text-xs group"
+          >
+            <div className="flex items-center gap-2.5">
+              <RotateCcw className="w-4 h-4 text-rose-600" />
+              <div>
+                <span className="font-bold text-rose-950 block group-hover:text-rose-700">
+                  Reset Data Serahan Uji Coba → 0
+                </span>
+                <span className="text-[10px] text-rose-700">
+                  {attendanceSessions.length + grades.length + dailyScores.length + picketJournals.length + attitudes.length + violations.length + counselingRecords.length} kiriman guru/walas/BK · Data Master aman
+                </span>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-rose-500 group-hover:text-rose-700" />
           </button>
 
           <button
