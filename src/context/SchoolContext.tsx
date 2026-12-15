@@ -1504,7 +1504,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? 'Absensi Harian Wali Kelas (Jumat Sesi 2 · 13.00-15.00)'
         : params.slot === 'jumat_sesi_1'
         ? 'Absensi Harian Wali Kelas (Jumat Sesi 1 · 06.00-10.00)'
-        : 'Absensi Harian Wali Kelas (06.00-10.00)';
+        : 'Absensi Harian Wali Kelas (06.00-12.00)';
 
     const classStudentsList = students.filter(
       (s) => s.classId.trim().toUpperCase() === cleanClass
@@ -1525,7 +1525,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       classStudentsList.forEach((st) => {
         const chosen = params.records[st.id] || 'Hadir';
         normalizedRecords[st.id] = chosen;
-        // If Wali Kelas updates student to Sakit, Izin, or Hadir, clear any earlier Jam Ke-1 Alpa badge
+        // If Wali Kelas updates student to Sakit, Izin, or Hadir, clear any earlier Guru Mapel Alpa badge
         if (chosen !== 'Alpa' && nextP1Meta[st.id]) {
           delete nextP1Meta[st.id];
         }
@@ -1590,7 +1590,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         const mergedRecords = { ...ses.records };
         Object.entries(normalizedRecords).forEach(([stId, stt]) => {
-          // Always sync Sakit/Izin from Wali Kelas; also sync Hadir if student wasn't Jam-1 Alpa
           if (stt === 'Sakit' || stt === 'Izin' || stt === 'Alpa') {
             mergedRecords[stId] = stt;
           } else if (stt === 'Hadir' && !nextP1Meta[stId]) {
@@ -1614,13 +1613,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   };
 
-  // Attendance / Jurnal KBM (functional updater + collision-proof ID + automatic Period-1 Alpa propagation to Wali Kelas & subsequent periods)
+  // Attendance / Jurnal KBM (functional updater + collision-proof ID + automatic Alpa sync from ANY period to Wali Kelas & subsequent periods)
   const saveAttendanceSession = (sessionData: Omit<AttendanceSession, 'id' | 'submittedAt'>) => {
     const now = new Date().toISOString();
     const cleanClass = sessionData.classId.trim().toUpperCase();
     const cleanDate = sessionData.date.trim().slice(0, 10);
     const isKbm = !isWalasDailySession(sessionData as AttendanceSession);
-    const isPeriod1 = isKbm && sessionData.period === 1;
     const dayName = getIndonesianDayFromDate(cleanDate);
     const targetSlot = getWalasSlotForLesson(dayName, sessionData.period || 1);
     const walasScheduleId = getWalasDailyScheduleId(cleanClass, targetSlot);
@@ -1637,30 +1635,35 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (a) => a.scheduleId === sessionData.scheduleId && a.date === cleanDate
       );
 
-      // Build Period-1 Alpa metadata map when Jam Ke-1 teacher marks Tanpa Keterangan
-      let period1MetaForSession: Record<string, Period1AlpaMeta> | undefined =
+      const walasExisting = nextList.find(
+        (a) => a.scheduleId === walasScheduleId && a.date === cleanDate
+      );
+
+      // Build Guru Mapel Alpa metadata map for any student marked Tanpa Keterangan (Alpa) in this session
+      let guruAlpaMetaForSession: Record<string, Period1AlpaMeta> | undefined =
         sessionData.period1AlpaByTeacher;
 
-      if (isPeriod1) {
-        const walasExisting = nextList.find(
-          (a) => a.scheduleId === walasScheduleId && a.date === cleanDate
-        );
+      if (isKbm) {
         const computedMeta: Record<string, Period1AlpaMeta> = {};
         Object.entries(sessionData.records || {}).forEach(([stId, stt]) => {
           const walasStt = walasExisting?.records?.[stId];
-          // Only tag as Jam Ke-1 Guru Mapel Alpa if student is NOT Sakit/Izin from Wali Kelas
+          // Only tag as Guru Mapel Alpa if student is NOT Sakit/Izin from Wali Kelas
           if (stt === 'Alpa' && walasStt !== 'Sakit' && walasStt !== 'Izin') {
             computedMeta[stId] =
+              walasExisting?.period1AlpaByTeacher?.[stId] ||
               sessionData.period1AlpaByTeacher?.[stId] || {
                 teacherName: sessionData.teacherName,
                 teacherCode: sessionData.teacherCode,
                 subjectName: sessionData.subjectName,
+                period: sessionData.period || 1,
                 markedAt: now,
-                note: sessionData.studentNotes?.[stId] || 'Tanpa Keterangan di Jam Ke-1',
+                note:
+                  sessionData.studentNotes?.[stId] ||
+                  `Tanpa Keterangan di Jam Ke-${sessionData.period || 1}`,
               };
           }
         });
-        period1MetaForSession =
+        guruAlpaMetaForSession =
           Object.keys(computedMeta).length > 0 ? computedMeta : undefined;
       }
 
@@ -1672,7 +1675,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               date: cleanDate,
               classId: cleanClass,
               sessionKind: sessionData.sessionKind || 'kbm_journal',
-              period1AlpaByTeacher: period1MetaForSession,
+              period1AlpaByTeacher: guruAlpaMetaForSession,
               submittedAt: now,
             }
           : {
@@ -1680,7 +1683,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               date: cleanDate,
               classId: cleanClass,
               sessionKind: sessionData.sessionKind || 'kbm_journal',
-              period1AlpaByTeacher: period1MetaForSession,
+              period1AlpaByTeacher: guruAlpaMetaForSession,
               id: generateUniqueRecordId('ATT_SES'),
               submittedAt: now,
             };
@@ -1691,9 +1694,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         nextList.unshift(savedKbmSession);
       }
 
-      // If Jam Ke-1 Guru Mapel saved, auto-sync Alpa (Tanpa Keterangan) & default Hadir into Wali Kelas daily record
-      // AND propagate Alpa to all subsequent KBM sessions of this class on this date!
-      if (isPeriod1) {
+      // Sync Guru Mapel Alpa (Tanpa Keterangan) from ANY period (Jam Ke-1, Ke-2, dst) into Wali Kelas daily record
+      // AND propagate Alpa to all subsequent KBM sessions of this class on this date & slot!
+      if (isKbm) {
         const walasIdx = nextList.findIndex(
           (a) => a.scheduleId === walasScheduleId && a.date === cleanDate
         );
@@ -1702,7 +1705,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const mergedWalasRecords: Record<string, AttendanceStatus> = {
           ...(existingWalas?.records || {}),
         };
-        const mergedWalasP1Meta: Record<string, Period1AlpaMeta> = {
+        const mergedWalasAlpaMeta: Record<string, Period1AlpaMeta> = {
           ...(existingWalas?.period1AlpaByTeacher || {}),
         };
 
@@ -1712,42 +1715,51 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // Never override Wali Kelas Sakit / Izin
           if (existingWalasStatus === 'Sakit' || existingWalasStatus === 'Izin') {
             mergedWalasRecords[st.id] = existingWalasStatus;
-            delete mergedWalasP1Meta[st.id];
+            delete mergedWalasAlpaMeta[st.id];
             return;
           }
 
-          const p1Status = sessionData.records?.[st.id];
-          if (p1Status === 'Alpa') {
+          const guruStatus = sessionData.records?.[st.id];
+          if (guruStatus === 'Alpa') {
             mergedWalasRecords[st.id] = 'Alpa';
-            mergedWalasP1Meta[st.id] = period1MetaForSession?.[st.id] || {
-              teacherName: sessionData.teacherName,
-              teacherCode: sessionData.teacherCode,
-              subjectName: sessionData.subjectName,
-              markedAt: now,
-              note: sessionData.studentNotes?.[st.id] || 'Tanpa Keterangan di Jam Ke-1',
-            };
-          } else {
-            // If previously marked Alpa by a Period-1 teacher and now corrected back to Hadir
-            if (mergedWalasP1Meta[st.id]) {
-              delete mergedWalasP1Meta[st.id];
+            if (!mergedWalasAlpaMeta[st.id]) {
+              mergedWalasAlpaMeta[st.id] = guruAlpaMetaForSession?.[st.id] || {
+                teacherName: sessionData.teacherName,
+                teacherCode: sessionData.teacherCode,
+                subjectName: sessionData.subjectName,
+                period: sessionData.period || 1,
+                markedAt: now,
+                note:
+                  sessionData.studentNotes?.[st.id] ||
+                  `Tanpa Keterangan di Jam Ke-${sessionData.period || 1}`,
+              };
+            }
+          } else if (guruStatus === 'Hadir') {
+            // If previously marked Alpa by a Guru Mapel and explicitly corrected back to Hadir
+            if (mergedWalasAlpaMeta[st.id]) {
+              delete mergedWalasAlpaMeta[st.id];
               mergedWalasRecords[st.id] = 'Hadir';
             } else if (!mergedWalasRecords[st.id]) {
               mergedWalasRecords[st.id] = 'Hadir';
             }
+          } else if (!mergedWalasRecords[st.id]) {
+            mergedWalasRecords[st.id] = 'Hadir';
           }
         });
 
         const slotTitle =
-          targetSlot === 'jumat_sesi_1'
+          targetSlot === 'jumat_sesi_2'
+            ? 'Absensi Harian Wali Kelas (Jumat Sesi 2 · 13.00-15.00)'
+            : targetSlot === 'jumat_sesi_1'
             ? 'Absensi Harian Wali Kelas (Jumat Sesi 1 · 06.00-10.00)'
-            : 'Absensi Harian Wali Kelas (06.00-10.00)';
+            : 'Absensi Harian Wali Kelas (06.00-12.00)';
 
         const updatedWalasSession: AttendanceSession = existingWalas
           ? {
               ...existingWalas,
               records: mergedWalasRecords,
               period1AlpaByTeacher:
-                Object.keys(mergedWalasP1Meta).length > 0 ? mergedWalasP1Meta : undefined,
+                Object.keys(mergedWalasAlpaMeta).length > 0 ? mergedWalasAlpaMeta : undefined,
               submittedAt: existingWalas.submittedAt || now,
             }
           : {
@@ -1760,17 +1772,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               teacherCode: matchedClass?.homeroomTeacherId || 'WALAS',
               teacherName:
                 matchedClass?.homeroomTeacherName || `Wali Kelas ${cleanClass}`,
-              period: 0,
-              topic: `${slotTitle} (Otomatis Hadir & Sinkron Jam Ke-1)`,
+              period: targetSlot === 'jumat_sesi_2' ? 6 : 0,
+              topic: `${slotTitle} (Otomatis Hadir & Sinkron Guru Mapel)`,
               submittedAt: now,
               records: mergedWalasRecords,
-              notes: 'Otomatis terekap dari kehadiran kelas & verifikasi Jam Ke-1.',
+              notes: `Otomatis terekap dari kehadiran kelas & verifikasi Jam Ke-${sessionData.period || 1}.`,
               studentNotes: {},
               walasNotes: {},
               sessionKind: 'walas_daily',
               walasSlot: targetSlot,
               period1AlpaByTeacher:
-                Object.keys(mergedWalasP1Meta).length > 0 ? mergedWalasP1Meta : undefined,
+                Object.keys(mergedWalasAlpaMeta).length > 0 ? mergedWalasAlpaMeta : undefined,
             };
 
         if (walasIdx >= 0) {
@@ -1779,7 +1791,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           nextList.unshift(updatedWalasSession);
         }
 
-        // Propagate Period-1 Alpa status to any already-submitted later KBM sessions on the same class & date
+        // Propagate updated Alpa status to any already-submitted later KBM sessions on the same class, date, & slot
         for (let i = 0; i < nextList.length; i++) {
           const ses = nextList[i];
           if (
@@ -1787,8 +1799,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ses.id !== savedKbmSession.id &&
             ses.classId.trim().toUpperCase() === cleanClass &&
             ses.date.trim().slice(0, 10) === cleanDate &&
-            (ses.period || 1) > 1
+            (ses.period || 1) > (sessionData.period || 1)
           ) {
+            const sesSlot = getWalasSlotForLesson(dayName, ses.period || 1);
+            if (sesSlot !== targetSlot) continue;
+
             const propagatedRecords = { ...ses.records };
             Object.entries(mergedWalasRecords).forEach(([stId, stt]) => {
               if (stt === 'Sakit' || stt === 'Izin' || stt === 'Alpa') {
@@ -1806,7 +1821,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     logAction(
-      isPeriod1 ? 'Simpan Jurnal KBM & Verifikasi Jam Ke-1' : 'Simpan Jurnal KBM',
+      'Simpan Jurnal KBM & Kehadiran',
       'Absensi',
       `Jurnal KBM Kelas ${cleanClass} (${sessionData.subjectName} · Jam Ke-${sessionData.period}) tanggal ${cleanDate} berhasil disimpan.`
     );

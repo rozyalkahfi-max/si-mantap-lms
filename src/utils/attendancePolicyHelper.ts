@@ -34,7 +34,7 @@ export interface ResolvedStudentAttendance {
   isLockedByWalas: boolean;
   /** Note from Wali Kelas (e.g., chat pribadi alasan sakit/izin) */
   walasNote?: string;
-  /** Attribution when Guru Mapel Jam Ke-1 marked this student Tanpa Keterangan / Alpa */
+  /** Attribution when Guru Mapel (Jam Ke-1 atau jam selanjutnya) marked this student Tanpa Keterangan / Alpa */
   period1AlpaMeta?: Period1AlpaMeta;
 }
 
@@ -74,7 +74,7 @@ export function getWalasDailyScheduleId(
 
 /**
  * Returns the available Wali Kelas attendance slots for a given ISO date.
- * - Senin–Kamis: 1 slot ('pagi': 06:00 - 10:00)
+ * - Senin–Kamis: 1 slot ('pagi': 06:00 - 12:00)
  * - Jumat: 2 slots ('jumat_sesi_1': 06:00 - 10:00, 'jumat_sesi_2': 13:00 - 15:00)
  */
 export function getAvailableWalasSlotsForDate(dateISO: string): WalasAttendanceSlot[] {
@@ -139,7 +139,7 @@ export function isFirstPeriodLesson(schedule: {
 
 /**
  * Evaluates Wali Kelas attendance input window strictly according to school rules:
- * - Senin s/d Kamis: 06:00 s/d 10:00 WIB
+ * - Senin s/d Kamis: 06:00 s/d 12:00 WIB
  * - Khusus Hari Jumat:
  *   - Sesi 1 (Jam Pertama): 06:00 s/d 10:00 WIB
  *   - Sesi 2 (Jam Kedua): 13:00 s/d 15:00 WIB
@@ -165,15 +165,25 @@ export function evaluateWalasAttendanceWindow(
     : 'pagi';
 
   const startMinutes = effectiveSlot === 'jumat_sesi_2' ? 13 * 60 : 6 * 60;
-  const endMinutes = effectiveSlot === 'jumat_sesi_2' ? 15 * 60 : 10 * 60;
+  const endMinutes =
+    effectiveSlot === 'jumat_sesi_2'
+      ? 15 * 60
+      : effectiveSlot === 'jumat_sesi_1'
+      ? 10 * 60
+      : 12 * 60;
   const startTime = effectiveSlot === 'jumat_sesi_2' ? '13:00' : '06:00';
-  const endTime = effectiveSlot === 'jumat_sesi_2' ? '15:00' : '10:00';
+  const endTime =
+    effectiveSlot === 'jumat_sesi_2'
+      ? '15:00'
+      : effectiveSlot === 'jumat_sesi_1'
+      ? '10:00'
+      : '12:00';
   const slotLabel =
     effectiveSlot === 'jumat_sesi_2'
       ? 'Jumat Sesi 2 / Jam Kedua (13:00 - 15:00 WIB)'
       : effectiveSlot === 'jumat_sesi_1'
       ? 'Jumat Sesi 1 / Jam Pertama (06:00 - 10:00 WIB)'
-      : 'Harian Senin–Kamis (06:00 - 10:00 WIB)';
+      : 'Harian Senin–Kamis (06:00 - 12:00 WIB)';
 
   if (isWeekend) {
     return {
@@ -185,7 +195,7 @@ export function evaluateWalasAttendanceWindow(
       isOpen: false,
       status: 'non_school_day',
       remainingMinutes: null,
-      reason: `Hari ${dayName} adalah hari libur sekolah. Input absensi Wali Kelas aktif Senin–Kamis (06:00–10:00 WIB) dan Jumat (06:00–10:00 & 13:00–15:00 WIB).`,
+      reason: `Hari ${dayName} adalah hari libur sekolah. Input absensi Wali Kelas aktif Senin–Kamis (06:00–12:00 WIB) dan Jumat (06:00–10:00 & 13:00–15:00 WIB).`,
     };
   }
 
@@ -296,8 +306,8 @@ export function findWalasDailySession(
 }
 
 /**
- * Finds any Period-1 (Jam Ke-1) Alpa (Tanpa Keterangan) entries recorded for a class on a given date,
- * either embedded in the Wali Kelas daily record or directly on a Jam Ke-1 KBM session.
+ * Finds all Tanpa Keterangan (Alpa) entries recorded by Guru Mapel at ANY period (Jam Ke-1, Ke-2, dst)
+ * for a class on a given date & slot, either embedded in the Wali Kelas daily record or on KBM sessions.
  */
 export function findPeriod1AlpaMapForClassDate(
   attendanceSessions: AttendanceSession[],
@@ -319,7 +329,7 @@ export function findPeriod1AlpaMapForClassDate(
     });
   }
 
-  // Also check Friday morning session if viewing Friday afternoon (Sesi 2)
+  // Also inherit Friday morning Sesi 1 Alpa into Friday afternoon Sesi 2 if Sesi 2 hasn't overridden it
   if (slot === 'jumat_sesi_2') {
     const friMorning = findWalasDailySession(
       attendanceSessions,
@@ -329,33 +339,61 @@ export function findPeriod1AlpaMapForClassDate(
     );
     if (friMorning?.period1AlpaByTeacher) {
       Object.entries(friMorning.period1AlpaByTeacher).forEach(([stId, meta]) => {
-        if (meta && !result[stId]) result[stId] = meta;
+        if (meta && !result[stId] && !walasSes?.records?.[stId]) result[stId] = meta;
       });
     }
   }
 
-  // 2. Check actual Period-1 KBM sessions for this class & date
-  const period1Sessions = attendanceSessions.filter(
-    (s) =>
-      isKbmJournalSession(s) &&
-      (s.classId || '').trim().toUpperCase() === cleanClass &&
-      (s.date || '').trim().slice(0, 10) === cleanDate &&
-      (s.period === 1 || (s.period1AlpaByTeacher && Object.keys(s.period1AlpaByTeacher).length > 0))
-  );
+  // 2. Check KBM sessions of ANY period for this class & date (sorted chronologically by period)
+  const dayName = getIndonesianDayFromDate(cleanDate);
+  const kbmSessions = attendanceSessions
+    .filter((s) => {
+      if (
+        !isKbmJournalSession(s) ||
+        (s.classId || '').trim().toUpperCase() !== cleanClass ||
+        (s.date || '').trim().slice(0, 10) !== cleanDate
+      ) {
+        return false;
+      }
+      if (slot && dayName === 'Jumat') {
+        const sesSlot = getWalasSlotForLesson(dayName, s.period || 1);
+        if (slot === 'jumat_sesi_1' && sesSlot !== 'jumat_sesi_1') return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (a.period || 1) - (b.period || 1));
 
-  period1Sessions.forEach((ses) => {
+  kbmSessions.forEach((ses) => {
     if (ses.period1AlpaByTeacher) {
       Object.entries(ses.period1AlpaByTeacher).forEach(([stId, meta]) => {
-        if (meta) result[stId] = meta;
+        const walasExplicit = walasSes?.records?.[stId];
+        if (
+          meta &&
+          !result[stId] &&
+          walasExplicit !== 'Sakit' &&
+          walasExplicit !== 'Izin' &&
+          walasExplicit !== 'Hadir'
+        ) {
+          result[stId] = meta;
+        }
       });
     }
-    if (ses.period === 1 && ses.records) {
+    if (ses.records) {
       Object.entries(ses.records).forEach(([stId, stt]) => {
-        if (stt === 'Alpa' && !result[stId]) {
+        // Respect explicit Wali Kelas override if Walas already saved Hadir/Sakit/Izin for this student
+        const walasExplicit = walasSes?.records?.[stId];
+        if (
+          stt === 'Alpa' &&
+          !result[stId] &&
+          walasExplicit !== 'Sakit' &&
+          walasExplicit !== 'Izin' &&
+          walasExplicit !== 'Hadir'
+        ) {
           result[stId] = {
-            teacherName: ses.teacherName || 'Guru Jam Ke-1',
+            teacherName: ses.teacherName || 'Guru Mapel',
             teacherCode: ses.teacherCode || '',
-            subjectName: ses.subjectName || 'Jam Ke-1',
+            subjectName: ses.subjectName || 'KBM',
+            period: ses.period || 1,
             markedAt: ses.submittedAt || cleanDate,
             note: ses.studentNotes?.[stId],
           };
@@ -372,7 +410,7 @@ export function findPeriod1AlpaMapForClassDate(
  * Priority Order:
  * 1. Wali Kelas explicit Sakit / Izin (from personal chat -> LOCKED for Guru Mapel)
  * 2. Wali Kelas explicit Alpa
- * 3. Guru Mapel Jam Ke-1 Alpa / Tanpa Keterangan (automatically propagated to all subsequent periods & Wali Kelas)
+ * 3. Guru Mapel (Jam Ke-1 atau jam selanjutnya) Alpa / Tanpa Keterangan (automatically propagated to all subsequent periods & Wali Kelas)
  * 4. Wali Kelas Hadir (or automatic default Hadir if no absence note exists)
  */
 export function resolveClassDailyAttendance(
@@ -427,12 +465,13 @@ export function resolveClassDailyAttendance(
       return;
     }
 
-    // 2. Period 1 Guru Mapel Alpa / Tanpa Keterangan (auto-propagated to later periods & Walas)
+    // 2. Guru Mapel (Jam Ke-1 atau jam selanjutnya) Alpa / Tanpa Keterangan
     if (p1Alpa) {
+      const jamLabel = p1Alpa.period ? `Jam Ke-${p1Alpa.period}` : 'Guru Mapel';
       byStudentId[st.id] = {
         status: 'Alpa',
         source: 'guru_jam_1_alpa',
-        sourceLabel: `Tanpa Keterangan (Jam Ke-1 · ${p1Alpa.teacherName})`,
+        sourceLabel: `Tanpa Keterangan (${jamLabel} · ${p1Alpa.teacherName})`,
         isLockedByWalas: false,
         walasNote,
         period1AlpaMeta: p1Alpa,
@@ -533,28 +572,22 @@ export function computeDeduplicatedStudentAttendance(
       }
     }
 
-    if (!resolved || resolved === 'Hadir') {
-      // Check if any Period-1 KBM session flagged Alpa (when Walas hadn't marked Sakit/Izin)
-      const p1Alpa = bucket.some(
-        (s) =>
-          isKbmJournalSession(s) &&
-          (s.period === 1 || Boolean(s.period1AlpaByTeacher?.[studentId])) &&
-          s.records[studentId] === 'Alpa'
-      );
-      if (p1Alpa) {
-        resolved = 'Alpa';
-      }
-    }
-
     if (!resolved) {
-      // Legacy KBM-only fallback
-      bucket.forEach((s) => {
-        const stt = s.records[studentId];
-        if (stt === 'Alpa') resolved = 'Alpa';
-        else if (stt === 'Sakit' && resolved !== 'Alpa') resolved = 'Sakit';
-        else if (stt === 'Izin' && resolved !== 'Alpa' && resolved !== 'Sakit') resolved = 'Izin';
-        else if (!resolved && stt === 'Hadir') resolved = 'Hadir';
-      });
+      // If no Wali Kelas daily record exists for that date-slot yet, check KBM sessions (any period)
+      const anyKbmAlpa = bucket.some(
+        (s) => isKbmJournalSession(s) && s.records[studentId] === 'Alpa'
+      );
+      if (anyKbmAlpa) {
+        resolved = 'Alpa';
+      } else {
+        bucket.forEach((s) => {
+          const stt = s.records[studentId];
+          if (stt === 'Alpa') resolved = 'Alpa';
+          else if (stt === 'Sakit' && resolved !== 'Alpa') resolved = 'Sakit';
+          else if (stt === 'Izin' && resolved !== 'Alpa' && resolved !== 'Sakit') resolved = 'Izin';
+          else if (!resolved && stt === 'Hadir') resolved = 'Hadir';
+        });
+      }
     }
 
     if (resolved === 'Hadir') hadir++;

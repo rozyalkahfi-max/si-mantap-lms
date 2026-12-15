@@ -37,7 +37,6 @@ import {
 } from '../../utils/attendanceDeadlineHelper';
 import {
   getWalasSlotForLesson,
-  isFirstPeriodLesson,
   isKbmJournalSession,
   resolveClassDailyAttendance,
 } from '../../utils/attendancePolicyHelper';
@@ -204,11 +203,8 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [currentSchedule, students]);
 
-  // Determine whether this schedule is Jam Ke-1 (only Jam Ke-1 Guru Mapel may mark Tanpa Keterangan / Alpa)
-  const isPeriod1Session = useMemo(() => {
-    if (!currentSchedule) return false;
-    return isFirstPeriodLesson(currentSchedule);
-  }, [currentSchedule]);
+  // Semua Guru Mapel (Jam Ke-1, Ke-2, Ke-3, dst) bebas menandai Tanpa Keterangan (Alpa)
+  // untuk siswa yang belum berstatus Sakit/Izin dari Wali Kelas (misal saat Jam Ke-1 dispensasi/kegiatan).
 
   // Resolve the corresponding Wali Kelas daily attendance slot (Senin-Kamis 'pagi'; Jumat Sesi 1 / Sesi 2)
   const correspondingWalasSlot = useMemo(() => {
@@ -273,8 +269,8 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       .filter((item) => item.evaluation.isExpiredMissed);
   }, [availableConsolidatedSchedules, attendanceSessions, today, todayDayName, now]);
 
-  // Period-1 local Alpa overrides (ONLY editable on Jam Ke-1 for students NOT locked as Sakit/Izin by Wali Kelas)
-  const [period1AlpaToggle, setPeriod1AlpaToggle] = useState<Record<string, boolean>>({});
+  // Guru Mapel local Alpa overrides (editable on ANY period for students NOT locked as Sakit/Izin by Wali Kelas)
+  const [alpaToggle, setAlpaToggle] = useState<Record<string, boolean>>({});
   // Classroom violation description per student (e.g., membolos, keluar tanpa izin, mengganggu KBM)
   const [studentViolationNotes, setStudentViolationNotes] = useState<Record<string, string>>({});
 
@@ -286,14 +282,14 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     classStudents.forEach((st) => {
       const resolved = classDailyResolution.byStudentId[st.id];
       const existingStatus = existingSession?.records?.[st.id];
-      const isAlpaFromP1OrWalas =
+      const isAlpaActive =
         resolved?.status === 'Alpa' ||
-        (isPeriod1Session && !resolved?.isLockedByWalas && existingStatus === 'Alpa');
-      initAlpa[st.id] = Boolean(isAlpaFromP1OrWalas);
+        (!resolved?.isLockedByWalas && existingStatus === 'Alpa');
+      initAlpa[st.id] = Boolean(isAlpaActive);
       initNotes[st.id] = existingSession?.studentNotes?.[st.id] || '';
     });
 
-    setPeriod1AlpaToggle(initAlpa);
+    setAlpaToggle(initAlpa);
     setStudentViolationNotes(initNotes);
 
     if (existingSession) {
@@ -306,7 +302,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     setSaveSuccess(false);
     setRecordedViolationAlerts([]);
     setSavedAlpaCount(0);
-  }, [selectedScheduleId, selectedDate, existingSession, classStudents, classDailyResolution, isPeriod1Session]);
+  }, [selectedScheduleId, selectedDate, existingSession, classStudents, classDailyResolution]);
 
   // Compute effective attendance status per student for display & saving
   const effectiveRecords = useMemo(() => {
@@ -318,22 +314,17 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
         map[st.id] = resolved.status;
         return;
       }
-      // 2. On Jam Ke-1, Guru Mapel can mark Tanpa Keterangan (Alpa) vs Hadir
-      if (isPeriod1Session) {
-        map[st.id] = period1AlpaToggle[st.id] ? 'Alpa' : 'Hadir';
-        return;
-      }
-      // 3. On Jam Ke-2+, strictly read-only from Wali Kelas + Jam Ke-1 Alpa (default Hadir)
-      map[st.id] = resolved?.status || 'Hadir';
+      // 2. Guru Mapel on ANY period (Jam Ke-1, Ke-2, Ke-3, dst) can mark Tanpa Keterangan (Alpa) vs Hadir
+      map[st.id] = alpaToggle[st.id] ? 'Alpa' : 'Hadir';
     });
     return map;
-  }, [classStudents, classDailyResolution, isPeriod1Session, period1AlpaToggle]);
+  }, [classStudents, classDailyResolution, alpaToggle]);
 
-  const handleTogglePeriod1Alpa = (studentId: string, markAlpa: boolean) => {
-    if (isFormLocked || !isPeriod1Session) return;
+  const handleToggleAlpa = (studentId: string, markAlpa: boolean) => {
+    if (isFormLocked) return;
     const resolved = classDailyResolution.byStudentId[studentId];
     if (resolved?.isLockedByWalas) return; // Never allow changing Wali Kelas Sakit/Izin
-    setPeriod1AlpaToggle((prev) => ({
+    setAlpaToggle((prev) => ({
       ...prev,
       [studentId]: markAlpa,
     }));
@@ -452,11 +443,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       syncedViolations.push(`${st.name} (${classified.violationType} +${classified.points} poin)`);
     });
 
-    const p1AlpaTotal = isPeriod1Session
-      ? Object.values(effectiveRecords).filter((s) => s === 'Alpa').length
-      : 0;
+    const totalAlpaMarked = Object.values(effectiveRecords).filter((s) => s === 'Alpa').length;
 
-    setSavedAlpaCount(p1AlpaTotal);
+    setSavedAlpaCount(totalAlpaMarked);
     setRecordedViolationAlerts(syncedViolations);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 6000);
@@ -592,7 +581,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {isTeacher
-              ? `Status Sakit & Izin otomatis tampil dari Wali Kelas. Guru Mapel mengisi Jurnal KBM, mencatat pelanggaran/membolos, dan khusus Jam Ke-1 dapat menandai siswa Tanpa Keterangan (Alpa).`
+              ? `Status Sakit & Izin otomatis tampil & terkunci dari Wali Kelas. Guru Mapel di jam ke berapa pun (Jam Ke-1, Ke-2, dst) dapat mengisi Jurnal KBM, mencatat pelanggaran/membolos, serta menandai siswa Tanpa Keterangan (Alpa).`
               : 'Monitoring Jurnal KBM seluruh guru pengampu yang terintegrasi otomatis dengan data absensi Wali Kelas.'}
           </p>
         </div>
@@ -776,7 +765,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         const onlySch = schedulesOnSelectedDay[0];
                         const isSub = Boolean(findAttendanceForConsolidated(attendanceSessions, onlySch, selectedDate));
                         const ev = evaluateAttendanceWindow(onlySch, selectedDate, isSub, now);
-                        const isP1 = isFirstPeriodLesson(onlySch);
                         return (
                           <div
                             className={`p-2.5 border rounded-lg flex flex-wrap items-center justify-between gap-2 ${
@@ -791,11 +779,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                               <span className="text-xs text-slate-600 font-mono">
                                 ({onlySch.periodDisplay} · {ev.startTime} - {ev.endTime} WIB)
                               </span>
-                              {isP1 && (
-                                <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
-                                  Jam Ke-1 · Bisa Tandai Alpa
-                                </span>
-                              )}
+                              <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                Jurnal KBM &amp; Input Alpa Aktif
+                              </span>
                             </div>
                             {isSub ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded">
@@ -831,7 +817,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           {schedulesOnSelectedDay.map((s) => {
                             const isSubmitted = Boolean(findAttendanceForConsolidated(attendanceSessions, s, selectedDate));
                             const ev = evaluateAttendanceWindow(s, selectedDate, isSubmitted, now);
-                            const p1Tag = isFirstPeriodLesson(s) ? ' [Jam Ke-1: Bisa Tandai Alpa]' : ' [Jurnal KBM & Pelanggaran]';
                             const statusSuffix = isSubmitted
                               ? '✓ Tersimpan'
                               : ev.isExpiredMissed
@@ -839,7 +824,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                               : `Batas ${ev.endTime} WIB`;
                             return (
                               <option key={s.id} value={s.id}>
-                                Kelas {s.classId} · {s.subjectName} ({s.periodDisplay} · {ev.startTime}-{ev.endTime}){p1Tag} · {statusSuffix}
+                                Kelas {s.classId} · {s.subjectName} ({s.periodDisplay} · {ev.startTime}-{ev.endTime}) [Jurnal KBM &amp; Input Alpa] · {statusSuffix}
                               </option>
                             );
                           })}
@@ -937,50 +922,26 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                 )}
               </div>
 
-              {/* ROLE POLICY INFO BANNER: Jam Ke-1 vs Jam Ke-2+ */}
+              {/* ROLE POLICY INFO BANNER: Universal Alpa Across All Periods */}
               {currentSchedule && (
-                <div
-                  className={`rounded-xl p-3.5 border text-xs flex items-start gap-3 ${
-                    isPeriod1Session
-                      ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
-                      : 'bg-sky-50 border-sky-200 text-sky-950'
-                  }`}
-                >
-                  <Info
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      isPeriod1Session ? 'text-indigo-600' : 'text-sky-600'
-                    }`}
-                  />
+                <div className="rounded-xl p-3.5 border text-xs flex items-start gap-3 bg-indigo-50 border-indigo-200 text-indigo-950">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="font-bold">
-                        {isPeriod1Session
-                          ? 'Ketentuan Jam Ke-1 — Jurnal KBM, Pelanggaran, & Verifikasi Siswa Tanpa Keterangan (Alpa)'
-                          : `Ketentuan ${currentSchedule.periodDisplay} — Fokus Jurnal KBM & Laporan Pelanggaran Siswa di Kelas`}
+                        Ketentuan Guru Mapel ({currentSchedule.periodDisplay}) — Jurnal KBM, Pelanggaran, &amp; Input Tanpa Keterangan (Alpa)
                       </strong>
-                      <span
-                        className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
-                          isPeriod1Session
-                            ? 'bg-indigo-700 text-white'
-                            : 'bg-sky-700 text-white'
-                        }`}
-                      >
-                        {isPeriod1Session ? 'JAM KE-1' : 'JAM KE-2 DST (ABSENSI READ-ONLY)'}
+                      <span className="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-indigo-700 text-white">
+                        INPUT ALPA BEBAS SEMUA JAM
                       </span>
                     </div>
-                    {isPeriod1Session ? (
-                      <p className="text-[11px] leading-relaxed opacity-90">
-                        Status <strong>Sakit</strong> &amp; <strong>Izin</strong> berasal dari input resmi <strong>Wali Kelas</strong> (terkunci). Siswa tanpa keterangan otomatis <strong>Hadir</strong>. Jika ada siswa <strong>tidak hadir di kelas tanpa kabar</strong>, Anda berhak menandainya sebagai{' '}
-                        <strong className="text-rose-700">Tanpa Keterangan (Alpa)</strong> — status tersebut <strong>otomatis terbawa ke seluruh jam selanjutnya</strong> dan langsung terekap di data Wali Kelas.
-                      </p>
-                    ) : (
-                      <p className="text-[11px] leading-relaxed opacity-90">
-                        Pada jam ke-2, ke-3, setelah istirahat, dan seterusnya, <strong>status kehadiran seluruh siswa tampil otomatis dari data Wali Kelas &amp; Jam Ke-1 (tidak dapat diubah)</strong>. Guru Mapel cukup mengisi <strong>Jurnal KBM</strong> serta menuliskan <strong>deskripsi pelanggaran siswa</strong> apabila ada siswa yang membolos atau melanggar selama jam pelajaran Anda.
-                      </p>
-                    )}
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      Status <strong>Sakit</strong> &amp; <strong>Izin</strong> berasal dari input resmi <strong>Wali Kelas</strong> (terkunci). Jika di jam sebelumnya belum ada inputan Alpa (misal guru Jam Ke-1 dispensasi/kegiatan) atau ada siswa <strong>tidak hadir di kelas tanpa kabar</strong>, Guru Mapel di <strong>jam ke berapa pun</strong> dapat menandainya sebagai{' '}
+                      <strong className="text-rose-700">Tanpa Keterangan (Alpa)</strong> — status otomatis terekap ke data <strong>Wali Kelas</strong> dan terbawa ke seluruh jam pelajaran selanjutnya.
+                    </p>
                     {classDailyResolution.walasSession ? (
                       <p className="text-[11px] text-emerald-800 font-semibold">
-                        ✓ Data absensi Wali Kelas {currentSchedule.classId} untuk tanggal {selectedDate} sudah masuk ({sakitCount} Sakit, {izinCount} Izin, {alpaCount} Alpa, {hadirCount} Hadir).
+                        ✓ Data absensi Wali Kelas {currentSchedule.classId} untuk tanggal {selectedDate} sudah tersinkron ({sakitCount} Sakit, {izinCount} Izin, {alpaCount} Alpa, {hadirCount} Hadir).
                       </p>
                     ) : (
                       <p className="text-[11px] text-slate-600">
@@ -1141,9 +1102,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                       <span className="text-[11px] text-slate-500">
-                        {isPeriod1Session
-                          ? 'Simpan Jurnal KBM, pelanggaran siswa, serta status Tanpa Keterangan (Alpa) Jam Ke-1.'
-                          : 'Simpan Jurnal KBM serta deskripsi pelanggaran siswa di kelas (absensi mengikuti Wali Kelas & Jam Ke-1).'}
+                        Simpan Jurnal KBM, pelanggaran siswa di kelas, serta status Tanpa Keterangan (Alpa) untuk {currentSchedule.periodDisplay}.
                       </span>
 
                       <button
@@ -1175,9 +1134,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           Jurnal KBM Kelas {currentSchedule.classId} ({currentSchedule.subjectName}) berhasil disimpan!
                         </span>
                       </div>
-                      {isPeriod1Session && savedAlpaCount > 0 && (
+                      {savedAlpaCount > 0 && (
                         <div className="pl-6 text-rose-800 font-semibold">
-                          • {savedAlpaCount} siswa ditandai <strong>Tanpa Keterangan (Alpa)</strong> di Jam Ke-1 — otomatis terbawa ke seluruh jam pelajaran selanjutnya dan langsung terekap di data Wali Kelas {currentSchedule.classId}.
+                          • {savedAlpaCount} siswa tercatat <strong>Tanpa Keterangan (Alpa)</strong> pada {currentSchedule.periodDisplay} — otomatis terbawa ke seluruh jam pelajaran selanjutnya dan langsung terekap di data Wali Kelas {currentSchedule.classId}.
                         </div>
                       )}
                       {recordedViolationAlerts.length > 0 && (
@@ -1198,9 +1157,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         </span>
                       </span>
                       <span className="text-[11px] text-slate-500">
-                        {isPeriod1Session
-                          ? 'Sakit/Izin terkunci dari Wali Kelas · Tandai Alpa jika siswa tidak ada tanpa kabar · Catat pelanggaran KBM'
-                          : 'Status kehadiran otomatis dari Wali Kelas & Jam Ke-1 · Isi deskripsi pelanggaran jika ada siswa membolos/melanggar'}
+                        Sakit/Izin terkunci dari Wali Kelas · Tandai Tanpa Ket. (Alpa) di jam mana saja jika siswa tidak hadir tanpa kabar · Catat pelanggaran KBM
                       </span>
                     </div>
 
@@ -1258,35 +1215,44 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                               </span>
                             </div>
 
-                            {/* Status control: ONLY on Jam Ke-1 for students NOT locked as Sakit/Izin by Wali Kelas */}
-                            {isPeriod1Session && !isLockedWalas ? (
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={isFormLocked}
-                                  onClick={() => handleTogglePeriod1Alpa(st.id, false)}
-                                  className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
-                                    status === 'Hadir'
-                                      ? 'bg-emerald-600 text-white border-emerald-600'
-                                      : 'bg-slate-100 text-slate-700 border-slate-200'
-                                  }`}
-                                >
-                                  <UserCheck className="w-3.5 h-3.5" />
-                                  <span>Hadir</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isFormLocked}
-                                  onClick={() => handleTogglePeriod1Alpa(st.id, true)}
-                                  className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
-                                    status === 'Alpa'
-                                      ? 'bg-rose-600 text-white border-rose-600'
-                                      : 'bg-slate-100 text-slate-700 border-slate-200'
-                                  }`}
-                                >
-                                  <UserX className="w-3.5 h-3.5" />
-                                  <span>Tanpa Ket. (Alpa)</span>
-                                </button>
+                            {/* Status control: Available on ANY period for students NOT locked as Sakit/Izin by Wali Kelas */}
+                            {!isLockedWalas ? (
+                              <div className="space-y-1">
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isFormLocked}
+                                    onClick={() => handleToggleAlpa(st.id, false)}
+                                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                      status === 'Hadir'
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    <UserCheck className="w-3.5 h-3.5" />
+                                    <span>Hadir</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isFormLocked}
+                                    onClick={() => handleToggleAlpa(st.id, true)}
+                                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                      status === 'Alpa'
+                                        ? 'bg-rose-600 text-white border-rose-600'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    <UserX className="w-3.5 h-3.5" />
+                                    <span>Tanpa Ket. (Alpa)</span>
+                                  </button>
+                                </div>
+                                {status === 'Alpa' && (
+                                  <span className="block text-[10px] text-rose-700 font-semibold">
+                                    {resolved?.period1AlpaMeta
+                                      ? `Ditandai di Jam Ke-${resolved.period1AlpaMeta.period || 1} (${resolved.period1AlpaMeta.teacherName}) · Tersinkron ke Walas`
+                                      : 'Otomatis terekap ke Walas & jam selanjutnya'}
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               <div className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md inline-flex items-center gap-1">
@@ -1339,7 +1305,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                             <th className="py-2.5 px-3">Nama Siswa</th>
                             <th className="py-2.5 px-2 w-12 text-center">L/P</th>
                             <th className="py-2.5 px-4 text-center w-64">
-                              {isPeriod1Session ? 'Status Kehadiran (Walas / Alpa Jam Ke-1)' : 'Status Kehadiran (Read-Only Walas)'}
+                              Status Kehadiran (Walas / Input Alpa)
                             </th>
                             <th className="py-2.5 px-4 min-w-[320px]">
                               Deskripsi Pelanggaran Siswa di Kelas (Membolos / Tata Tertib KBM)
@@ -1381,13 +1347,13 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                 </td>
                                 <td className="py-2 px-2 text-center text-slate-500 font-mono">{st.gender}</td>
                                 <td className="py-2 px-4 text-center">
-                                  {isPeriod1Session && !isLockedWalas ? (
+                                  {!isLockedWalas ? (
                                     <div className="space-y-1">
                                       <div className="flex items-center justify-center gap-1.5">
                                         <button
                                           type="button"
                                           disabled={isFormLocked}
-                                          onClick={() => handleTogglePeriod1Alpa(st.id, false)}
+                                          onClick={() => handleToggleAlpa(st.id, false)}
                                           className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
                                             status === 'Hadir'
                                               ? 'bg-emerald-600 text-white font-bold shadow-2xs'
@@ -1399,7 +1365,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                         <button
                                           type="button"
                                           disabled={isFormLocked}
-                                          onClick={() => handleTogglePeriod1Alpa(st.id, true)}
+                                          onClick={() => handleToggleAlpa(st.id, true)}
                                           className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
                                             status === 'Alpa'
                                               ? 'bg-rose-600 text-white font-bold shadow-2xs'
@@ -1411,7 +1377,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                       </div>
                                       {status === 'Alpa' && (
                                         <span className="block text-[10px] text-rose-700 font-semibold">
-                                          Otomatis terekap ke Walas &amp; jam selanjutnya
+                                          {resolved?.period1AlpaMeta
+                                            ? `Ditandai Jam Ke-${resolved.period1AlpaMeta.period || 1} (${resolved.period1AlpaMeta.teacherName})`
+                                            : 'Otomatis terekap ke Walas & jam selanjutnya'}
                                         </span>
                                       )}
                                     </div>
@@ -1419,20 +1387,16 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                     <div className="space-y-0.5">
                                       <span
                                         className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded border text-[11px] font-bold ${
-                                          status === 'Hadir'
-                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                            : status === 'Sakit'
+                                          status === 'Sakit'
                                             ? 'bg-blue-100 text-blue-800 border-blue-300'
-                                            : status === 'Izin'
-                                            ? 'bg-amber-100 text-amber-800 border-amber-300'
-                                            : 'bg-rose-100 text-rose-800 border-rose-300'
+                                            : 'bg-amber-100 text-amber-800 border-amber-300'
                                         }`}
                                       >
                                         <Lock className="w-3 h-3 shrink-0 opacity-75" />
-                                        <span>{status === 'Alpa' ? 'Tanpa Keterangan (Alpa)' : status}</span>
+                                        <span>{status}</span>
                                       </span>
                                       <span className="block text-[10px] text-slate-500">
-                                        {resolved?.sourceLabel || 'Otomatis Wali Kelas'}
+                                        {resolved?.sourceLabel || 'Input Wali Kelas'}
                                       </span>
                                     </div>
                                   )}

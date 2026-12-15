@@ -294,8 +294,9 @@ export const WaliAttendanceView: React.FC = () => {
         notesList.push(`Wali Kelas: "${resolved.walasNote}"`);
       }
       if (resolved?.period1AlpaMeta) {
+        const jamStr = resolved.period1AlpaMeta.period ? `Jam Ke-${resolved.period1AlpaMeta.period}` : 'Guru Mapel';
         notesList.push(
-          `Jam Ke-1 (${resolved.period1AlpaMeta.subjectName} · ${resolved.period1AlpaMeta.teacherName}): Tanpa Keterangan${
+          `${jamStr} (${resolved.period1AlpaMeta.subjectName} · ${resolved.period1AlpaMeta.teacherName}): Tanpa Keterangan${
             resolved.period1AlpaMeta.note ? ` — "${resolved.period1AlpaMeta.note}"` : ''
           }`
         );
@@ -447,7 +448,7 @@ export const WaliAttendanceView: React.FC = () => {
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
             Input Sakit & Izin siswa langsung oleh Wali Kelas (siswa tanpa keterangan otomatis tersimpan{' '}
             <strong className="text-emerald-300">Hadir</strong>). Status langsung tampil otomatis di akun seluruh Guru Mapel dan menyatu dengan laporan{' '}
-            <strong className="text-rose-300">Tanpa Keterangan (Alpa) Jam Ke-1</strong>.
+            <strong className="text-rose-300">Tanpa Keterangan (Alpa) dari Guru Mapel</strong>.
           </p>
         </div>
 
@@ -560,7 +561,7 @@ export const WaliAttendanceView: React.FC = () => {
           {/* Allowed schedule badge */}
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
             <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-semibold">
-              Senin–Kamis: <strong className="font-mono text-slate-900">06:00–10:00 WIB</strong>
+              Senin–Kamis: <strong className="font-mono text-slate-900">06:00–12:00 WIB</strong>
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 font-semibold">
               Jumat: <strong className="font-mono">06:00–10:00</strong> &{' '}
@@ -613,16 +614,16 @@ export const WaliAttendanceView: React.FC = () => {
           </div>
         </div>
 
-        {/* Notification if Guru Mapel Jam Ke-1 flagged Alpa students */}
+        {/* Notification if Guru Mapel flagged Alpa students */}
         {period1AlpaCount > 0 && (
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <strong className="block">
-                {period1AlpaCount} Siswa Ditandai TANPA KETERANGAN (Alpa) oleh Guru Mapel Jam Ke-1
+                {period1AlpaCount} Siswa Ditandai TANPA KETERANGAN (Alpa) oleh Guru Mapel
               </strong>
               <span className="text-[11px] text-amber-900">
-                Status Alpa otomatis terekap di data Wali Kelas dan terbawa ke seluruh jam pelajaran hari ini. Jika siswa tersebut ternyata mengirim chat Sakit/Izin kepada Anda, silakan perbarui statusnya selama jam input masih dibuka.
+                Status Alpa otomatis terekap di data Wali Kelas dan terbawa ke seluruh jam pelajaran selanjutnya hari ini. Jika siswa tersebut ternyata mengirim chat Sakit/Izin kepada Anda, silakan perbarui statusnya selama jam input masih dibuka.
               </span>
             </div>
           </div>
@@ -773,7 +774,7 @@ export const WaliAttendanceView: React.FC = () => {
                         </span>
                         {p1Meta && (
                           <span className="mt-1 inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
-                            Alpa Jam Ke-1 oleh {p1Meta.teacherName} ({p1Meta.subjectName})
+                            Alpa Jam Ke-{p1Meta.period || 1} oleh {p1Meta.teacherName} ({p1Meta.subjectName})
                           </span>
                         )}
                       </div>
@@ -867,7 +868,7 @@ export const WaliAttendanceView: React.FC = () => {
                           <span className="font-semibold text-slate-900 block">{st.name}</span>
                           {p1Meta && (
                             <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
-                              Ditandai Alpa Jam Ke-1 oleh {p1Meta.teacherName} ({p1Meta.subjectName})
+                              Ditandai Alpa Jam Ke-{p1Meta.period || 1} oleh {p1Meta.teacherName} ({p1Meta.subjectName})
                             </span>
                           )}
                         </td>
@@ -1074,7 +1075,7 @@ export const WaliAttendanceView: React.FC = () => {
                   Rekap Kehadiran Terpadu Kelas {myClassId} ({classStudents.length} Siswa)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Gabungan otomatis Input Wali Kelas + Tanpa Keterangan Jam Ke-1 + Catatan Pelanggaran KBM ({selectedDate})
+                  Gabungan otomatis Input Wali Kelas + Tanpa Keterangan (Alpa) Guru Mapel + Catatan Pelanggaran KBM ({selectedDate})
                 </p>
               </div>
               {activeRole !== 'admin_operator' && (

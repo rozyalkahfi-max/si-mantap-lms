@@ -216,6 +216,7 @@ export interface Period1AlpaMeta {
   teacherName: string;
   teacherCode: string;
   subjectName: string;
+  period?: number;
   markedAt: string;
   note?: string;
 }
