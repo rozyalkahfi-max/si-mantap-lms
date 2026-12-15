@@ -851,38 +851,46 @@ export const PicketView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                handleDownloadPicketJournals(entries, 'excel', scopeTitle, filenamePrefix, officerLabel)
-              }
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>
-                Download Excel (
-                {journalPeriodMode === 'semua'
-                  ? 'Semua'
-                  : journalPeriodMode.charAt(0).toUpperCase() + journalPeriodMode.slice(1)}
-                )
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                handleDownloadPicketJournals(entries, 'pdf', scopeTitle, filenamePrefix, officerLabel)
-              }
-              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>
-                Download PDF (
-                {journalPeriodMode === 'semua'
-                  ? 'Semua'
-                  : journalPeriodMode.charAt(0).toUpperCase() + journalPeriodMode.slice(1)}
-                )
-              </span>
-            </button>
+            {activeRole === 'admin_operator' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadPicketJournals(entries, 'excel', scopeTitle, filenamePrefix, officerLabel)
+                  }
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    Download Excel (
+                    {journalPeriodMode === 'semua'
+                      ? 'Semua'
+                      : journalPeriodMode.charAt(0).toUpperCase() + journalPeriodMode.slice(1)}
+                    )
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadPicketJournals(entries, 'pdf', scopeTitle, filenamePrefix, officerLabel)
+                  }
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>
+                    Download PDF (
+                    {journalPeriodMode === 'semua'
+                      ? 'Semua'
+                      : journalPeriodMode.charAt(0).toUpperCase() + journalPeriodMode.slice(1)}
+                    )
+                  </span>
+                </button>
+              </>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-semibold">
+                <span>Terintegrasi ke Admin · Cetak PDF Khusus Menu Admin</span>
+              </div>
+            )}
           </div>
         </div>
         <div className="text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">

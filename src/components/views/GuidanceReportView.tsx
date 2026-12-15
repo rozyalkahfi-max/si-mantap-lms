@@ -45,7 +45,8 @@ export const GuidanceReportView: React.FC<GuidanceReportViewProps> = ({ mode }) 
     getBKAssignedClasses,
     getBKAssignedStudents,
   } = useSchool();
-  const { currentUser } = useAuth();
+  const { currentUser, activeRole } = useAuth();
+  const isAdmin = activeRole === 'admin_operator';
 
   const isWalas = mode === 'wali_kelas';
 
@@ -639,28 +640,34 @@ export const GuidanceReportView: React.FC<GuidanceReportViewProps> = ({ mode }) 
               : 'Laporan Akumulasi Binaan & Konseling Siswa (BK)'}
           </h2>
           <p className="text-xs text-slate-200 mt-1 max-w-2xl leading-relaxed">
-            Dokumen resmi terakumulasi dalam format PDF siap unduh langsung yang memuat kronologi
-            tanggal kejadian, nama siswa, jenis pelanggaran, akumulasi poin, serta catatan
-            pembinaan oleh Wali Kelas maupun Guru BK.
+            Rekapitulasi kronologi tanggal kejadian, nama siswa, jenis pelanggaran, akumulasi poin, serta catatan
+            pembinaan oleh Wali Kelas maupun Guru BK yang tersinkronisasi otomatis ke akun Admin untuk pencetakan PDF resmi.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            onClick={handleDownloadAccumulatedPdf}
-            className={`w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold shadow-md transition-colors cursor-pointer ${
-              isWalas
-                ? 'bg-indigo-500 hover:bg-indigo-600 text-white'
-                : 'bg-rose-600 hover:bg-rose-700 text-white'
-            }`}
-          >
-            <FileDown className="w-4 h-4 shrink-0" />
-            <span>
-              {selectedStudentId !== 'ALL'
-                ? 'Unduh PDF Siswa Terpilih'
-                : 'Unduh Laporan PDF Terakumulasi'}
-            </span>
-          </button>
+          {isAdmin ? (
+            <button
+              onClick={handleDownloadAccumulatedPdf}
+              className={`w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold shadow-md transition-colors cursor-pointer ${
+                isWalas
+                  ? 'bg-indigo-500 hover:bg-indigo-600 text-white'
+                  : 'bg-rose-600 hover:bg-rose-700 text-white'
+              }`}
+            >
+              <FileDown className="w-4 h-4 shrink-0" />
+              <span>
+                {selectedStudentId !== 'ALL'
+                  ? 'Unduh PDF Siswa Terpilih'
+                  : 'Unduh Laporan PDF Terakumulasi'}
+              </span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/10 border border-white/20 text-slate-100 text-[11px] font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>Terintegrasi ke Admin · Cetak PDF Khusus Menu Admin</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1090,13 +1097,15 @@ export const GuidanceReportView: React.FC<GuidanceReportViewProps> = ({ mode }) 
                       </p>
                     </div>
 
-                    <button
-                      onClick={() => handleDownloadStudentPdf(item)}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer"
-                    >
-                      <FileDown className="w-3.5 h-3.5" />
-                      <span>Unduh PDF Binaan Siswa Ini</span>
-                    </button>
+                    {isAdmin && (
+                      <button
+                        onClick={() => handleDownloadStudentPdf(item)}
+                        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>Unduh PDF Binaan Siswa Ini</span>
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1114,7 +1123,7 @@ export const GuidanceReportView: React.FC<GuidanceReportViewProps> = ({ mode }) 
                       <th className="py-3 px-3 text-center">Akumulasi Poin</th>
                       <th className="py-3 px-3">Pelaksana Binaan</th>
                       <th className="py-3 px-3">Status Binaan</th>
-                      <th className="py-3 px-4 text-right">Unduh PDF</th>
+                      {isAdmin && <th className="py-3 px-4 text-right">Unduh PDF</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1146,15 +1155,17 @@ export const GuidanceReportView: React.FC<GuidanceReportViewProps> = ({ mode }) 
                           {item.guidanceByLabel}
                         </td>
                         <td className="py-3 px-3 text-slate-600">{item.statusLabel}</td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => handleDownloadStudentPdf(item)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
-                          >
-                            <FileDown className="w-3.5 h-3.5" />
-                            <span>PDF Siswa</span>
-                          </button>
-                        </td>
+                        {isAdmin && (
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              onClick={() => handleDownloadStudentPdf(item)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                              <span>PDF Siswa</span>
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

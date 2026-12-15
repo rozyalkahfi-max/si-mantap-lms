@@ -168,14 +168,14 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
             className="flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>Laporan Binaan PDF</span>
+            <span>Laporan Binaan Siswa</span>
           </button>
           <button
             onClick={() => onNavigate('wali_class_reports')}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Cetak Laporan Kelas</span>
+            <span>Laporan Kelas Binaan</span>
           </button>
         </div>
       </div>

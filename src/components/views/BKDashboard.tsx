@@ -153,7 +153,7 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
             className="flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/25 rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
-            <span>Laporan Binaan PDF</span>
+            <span>Laporan Binaan BK</span>
           </button>
           <button
             onClick={() => onNavigate('counseling')}

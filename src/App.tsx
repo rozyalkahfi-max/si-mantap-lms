@@ -34,6 +34,7 @@ import { AdminBKAssignmentView } from './components/views/AdminBKAssignmentView'
 import { GuidanceReportView } from './components/views/GuidanceReportView';
 import { PicketView } from './components/views/PicketView';
 import { TeacherJournalRecapView } from './components/views/TeacherJournalRecapView';
+import { AdminPrintCenterView } from './components/views/AdminPrintCenterView';
 import { PortalSelectionModal } from './components/common/PortalSelectionModal';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { NotificationManagerBanner } from './components/common/NotificationManagerBanner';
@@ -179,12 +180,13 @@ const MainLayout: React.FC = () => {
       monitoring: 'Monitoring Kelas Hari Ini',
       journal: 'Riwayat Pembelajaran & Jurnal KBM',
       realtime_reports: 'Laporan Realtime Masuk (Guru, Walas & BK)',
-      reports: 'Pusat Laporan & Ekspor Dokumen',
+      admin_print_center: 'Pusat Cetak Resmi Terpadu (Guru Mapel, Walas & BK)',
+      reports: 'Pusat Laporan & Data Sekolah',
       wali_reports: 'Laporan & Evaluasi Kelas Binaan',
       wali_notes: 'Catatan & Rekap Wali Kelas',
-      wali_class_reports: 'Cetak Laporan Kelas (Kehadiran & Nilai)',
-      wali_binaan_report: 'Laporan Binaan Siswa Melanggar (Wali Kelas · PDF)',
-      bk_binaan_report: 'Laporan Akumulasi Binaan & Konseling (Guru BK · PDF)',
+      wali_class_reports: 'Laporan Kelas Binaan (Kehadiran & Nilai)',
+      wali_binaan_report: 'Laporan Binaan Siswa Melanggar (Wali Kelas)',
+      bk_binaan_report: 'Laporan Akumulasi Binaan & Konseling (Guru BK)',
       users: 'Manajemen Akun Pengguna',
       settings: 'Identitas Sekolah & Sistem',
       settings_academic: 'Pengaturan Periode Akademik',
@@ -310,6 +312,11 @@ const MainLayout: React.FC = () => {
         return <ReportsView />;
       case 'wali_class_reports':
         return <WaliClassReportsView />;
+      case 'admin_print_center':
+        if (activeRole !== 'admin_operator') {
+          return renderDefaultDashboard();
+        }
+        return <AdminPrintCenterView />;
       case 'wali_binaan_report':
         if (activeRole !== 'wali_kelas') {
           return renderDefaultDashboard();

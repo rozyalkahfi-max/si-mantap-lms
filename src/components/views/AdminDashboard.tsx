@@ -16,6 +16,7 @@ import {
   Settings,
   Lock,
   Shield,
+  Printer,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -31,6 +32,12 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
     subjects,
     schedules,
     picketSchedules,
+    attendanceSessions,
+    grades,
+    attitudes,
+    violations,
+    counselingRecords,
+    picketJournals,
     activityLogs,
     clearAllExceptAdmin,
     exportDataBackup,
@@ -108,6 +115,14 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            onClick={() => onNavigate('admin_print_center')}
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition-colors cursor-pointer"
+            title="Cetak seluruh data serahan Guru Mapel, Wali Kelas, dan BK"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Pusat Cetak Terpadu (PDF)</span>
+          </button>
           <button
             onClick={exportDataBackup}
             className="flex items-center gap-2 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
@@ -258,6 +273,24 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
         <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
           <h3 className="text-sm font-bold text-slate-900 mb-1">Aksi Cepat Pengelolaan</h3>
           <p className="text-xs text-slate-500 mb-4">Navigasi langsung ke modul utama operator</p>
+
+          <button
+            onClick={() => onNavigate('admin_print_center')}
+            className="w-full p-3 rounded-lg border border-blue-300 bg-blue-50/70 hover:border-blue-600 hover:bg-blue-50 text-left transition-colors flex items-center justify-between text-xs group"
+          >
+            <div className="flex items-center gap-2.5">
+              <Printer className="w-4 h-4 text-blue-700" />
+              <div>
+                <span className="font-bold text-blue-950 block group-hover:text-blue-700">
+                  Pusat Cetak Terpadu (PDF &amp; Excel)
+                </span>
+                <span className="text-[10px] text-blue-700">
+                  {attendanceSessions.length} KBM · {grades.length} Nilai · {attitudes.length} Sikap · {violations.length + counselingRecords.length} BK · {picketJournals.length} Piket
+                </span>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-blue-600 group-hover:text-blue-800" />
+          </button>
 
           <button
             onClick={() => onNavigate('admin_bk_assignment')}

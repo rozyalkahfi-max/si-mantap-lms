@@ -15,7 +15,7 @@ import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
 
 export const WaliAttendanceView: React.FC = () => {
   const { students, teachers, classes, attendanceSessions } = useSchool();
-  const { currentUser } = useAuth();
+  const { currentUser, activeRole } = useAuth();
 
   const teacherProfile = useMemo(() => resolveTeacherProfile(currentUser, teachers), [currentUser, teachers]);
 
@@ -203,20 +203,29 @@ export const WaliAttendanceView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer border border-white/20"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-200" />
-            <span>Ekspor Excel</span>
-          </button>
-          <button
-            onClick={() => setIsPrintModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Download Rekap PDF</span>
-          </button>
+          {activeRole === 'admin_operator' ? (
+            <>
+              <button
+                onClick={handleExportExcel}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer border border-white/20"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-200" />
+                <span>Ekspor Excel</span>
+              </button>
+              <button
+                onClick={() => setIsPrintModalOpen(true)}
+                className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Download Rekap PDF</span>
+              </button>
+            </>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-indigo-100 text-[11px] font-semibold">
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              <span>Terintegrasi ke Admin · Cetak PDF Khusus Menu Admin</span>
+            </div>
+          )}
         </div>
       </div>
 

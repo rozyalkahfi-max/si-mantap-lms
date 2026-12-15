@@ -25,6 +25,7 @@ import {
   Layers,
   FileDown,
   Shield,
+  Printer,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
@@ -128,6 +129,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 badgeColor: 'bg-amber-500 text-slate-950 font-bold',
               },
               { id: 'users', label: 'Manajemen Pengguna', icon: UserCog },
+            ],
+          },
+          {
+            title: 'Cetak & Laporan Resmi',
+            items: [
+              {
+                id: 'admin_print_center',
+                label: 'Pusat Cetak Terpadu',
+                icon: Printer,
+                badge: 'PDF',
+                badgeColor: 'bg-blue-500 text-white font-bold',
+              },
             ],
           },
           {
@@ -241,8 +254,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   : undefined,
                 badgeColor: 'bg-rose-100 text-rose-800',
               },
-              { id: 'wali_binaan_report', label: 'Laporan Binaan Siswa (PDF)', icon: FileDown },
-              { id: 'wali_class_reports', label: 'Cetak Laporan Kelas', icon: FileText },
+              { id: 'wali_binaan_report', label: 'Laporan Binaan Siswa', icon: FileDown },
+              { id: 'wali_class_reports', label: 'Laporan Kelas Binaan', icon: FileText },
             ],
           },
         ];
@@ -282,7 +295,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {
             title: 'Laporan Bimbingan',
             items: [
-              { id: 'bk_binaan_report', label: 'Laporan Binaan BK (PDF)', icon: FileDown },
+              { id: 'bk_binaan_report', label: 'Laporan Binaan BK', icon: FileDown },
               { id: 'reports', label: 'Laporan Konseling BK', icon: FileSpreadsheet },
             ],
           },

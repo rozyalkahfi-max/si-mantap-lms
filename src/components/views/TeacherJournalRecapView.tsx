@@ -454,24 +454,33 @@ export const TeacherJournalRecapView: React.FC<TeacherJournalRecapViewProps> = (
             </div>
           </div>
 
-          {/* Download Buttons */}
+          {/* Download Buttons (Admin Only) */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleDownloadExcel}
-              className="flex-1 sm:flex-none px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Download Excel</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              className="flex-1 sm:flex-none px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-            >
-              <FileText className="w-4 h-4" />
-              <span>Download PDF</span>
-            </button>
+            {activeRole === 'admin_operator' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadExcel}
+                  className="flex-1 sm:flex-none px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Download Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  className="flex-1 sm:flex-none px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Download PDF</span>
+                </button>
+              </>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-semibold">
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>Terintegrasi ke Admin · Cetak PDF Khusus Menu Admin</span>
+              </div>
+            )}
           </div>
         </div>
 

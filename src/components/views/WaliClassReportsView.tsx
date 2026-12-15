@@ -14,7 +14,7 @@ import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
 
 export const WaliClassReportsView: React.FC = () => {
   const { students, teachers, classes, grades, attendanceSessions, settings } = useSchool();
-  const { currentUser } = useAuth();
+  const { currentUser, activeRole } = useAuth();
 
   const teacherProfile = useMemo(() => resolveTeacherProfile(currentUser, teachers), [currentUser, teachers]);
 
@@ -235,28 +235,37 @@ export const WaliClassReportsView: React.FC = () => {
             </span>
           </div>
           <h2 className="text-xl font-bold tracking-tight text-white mt-1">
-            Cetak Laporan Kelas {myClassId}
+            Laporan Kelas Binaan {myClassId}
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
-            Pusat penerbitan dan unduhan berkas resmi kelas binaan meliputi rekapitulasi kehadiran siswa dan laporan capaian hasil belajar (nilai siswa).
+            Ringkasan rekapitulasi kehadiran siswa dan capaian hasil belajar (nilai siswa) kelas binaan yang terintegrasi langsung ke Pusat Cetak Admin.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            onClick={activeTab === 'attendance' ? handleExportAttendanceExcel : handleExportGradesExcel}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer border border-white/20"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-200" />
-            <span>Ekspor Excel</span>
-          </button>
-          <button
-            onClick={() => setIsPrintModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Download PDF Laporan</span>
-          </button>
+          {activeRole === 'admin_operator' ? (
+            <>
+              <button
+                onClick={activeTab === 'attendance' ? handleExportAttendanceExcel : handleExportGradesExcel}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer border border-white/20"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-200" />
+                <span>Ekspor Excel</span>
+              </button>
+              <button
+                onClick={() => setIsPrintModalOpen(true)}
+                className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Download PDF Laporan</span>
+              </button>
+            </>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-indigo-100 text-[11px] font-semibold">
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              <span>Terintegrasi ke Admin · Cetak PDF Khusus Menu Admin</span>
+            </div>
+          )}
         </div>
       </div>
 
