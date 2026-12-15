@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Printer, Download, Info } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel, OfficialExcelColumn } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
 import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
 
@@ -109,31 +109,61 @@ export const LegerGradeView: React.FC = () => {
     }));
   }, [legerData]);
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const columns: OfficialExcelColumn[] = [
+      { header: 'No', key: 'no', width: 5, align: 'center' },
+      { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+      { header: 'NISN', key: 'nisn', width: 14, align: 'center' },
+      { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+      ...subjects.map((s): OfficialExcelColumn => ({
+        header: s.code,
+        key: `sub_${s.code}`,
+        width: 8,
+        align: 'center',
+      })),
+      { header: 'Total Nilai', key: 'total', width: 11, align: 'center', bold: true },
+      { header: 'Rata-Rata', key: 'avg', width: 11, align: 'center', bold: true },
+      { header: 'Peringkat', key: 'rank', width: 11, align: 'center', bold: true },
+    ];
+
     const exportRows = rankedData.map((row) => {
       const obj: Record<string, string | number> = {
-        No: row.no,
-        NIS: row.nis,
-        NISN: row.nisn,
-        'Nama Peserta Didik': row.name,
-        Kelas: selectedClass,
+        no: row.no,
+        nis: row.nis,
+        nisn: row.nisn,
+        nama: row.name,
       };
-
       subjects.forEach((s) => {
-        obj[s.code] = row.subScores[s.code] ?? '-';
+        obj[`sub_${s.code}`] = row.subScores[s.code] ?? '-';
       });
-
-      obj['Total Nilai'] = row.countedSubs > 0 ? row.totalScore : '-';
-      obj['Rata-Rata'] = row.average ?? '-';
-      obj['Peringkat'] = row.rank !== null ? row.rank : '-';
+      obj.total = row.countedSubs > 0 ? row.totalScore : '-';
+      obj.avg = row.average ?? '-';
+      obj.rank = row.rank !== null ? row.rank : '-';
       return obj;
     });
 
-    exportToExcel(
-      exportRows,
-      `Leger_${selectedClass}`,
-      `Leger_Nilai_Kelas_${selectedClass}_${settings.activeAcademicYear.replace('/', '_')}`
-    );
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Leger ${selectedClass}`,
+      filename: `Leger_Nilai_Kelas_${selectedClass}_${settings.activeAcademicYear.replace('/', '_')}.xlsx`,
+      documentTitle: `LEGER NILAI HASIL BELAJAR TERINTEGRASI — KELAS ${selectedClass}`,
+      metaRows: [
+        { label: 'Rombongan Belajar', value: `Kelas ${selectedClass}` },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Wali Kelas', value: currentClassRoom?.homeroomTeacherName || homeroomTeacher?.name || '-' },
+        { label: 'Jumlah Peserta Didik', value: `${rankedData.length} Siswa · ${subjects.length} Mata Pelajaran` },
+      ],
+      theme: 'blue',
+      orientation: 'landscape',
+      columns,
+      rows: exportRows,
+      emptyMessage: `Belum ada data nilai pada Kelas ${selectedClass}.`,
+      signature: {
+        rightTitle: `Wali Kelas ${selectedClass}`,
+        rightName: currentClassRoom?.homeroomTeacherName || homeroomTeacher?.name || 'Wali Kelas',
+        rightNip: homeroomTeacher?.nip || '-',
+      },
+    });
   };
 
   if (activeRole === 'wali_kelas' && !walasClassId) {

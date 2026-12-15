@@ -9,12 +9,12 @@ import {
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { AttendanceStatus } from '../../types';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
 import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
 
 export const WaliAttendanceView: React.FC = () => {
-  const { students, teachers, classes, attendanceSessions } = useSchool();
+  const { students, teachers, classes, attendanceSessions, settings } = useSchool();
   const { currentUser, activeRole } = useAuth();
 
   const teacherProfile = useMemo(() => resolveTeacherProfile(currentUser, teachers), [currentUser, teachers]);
@@ -144,27 +144,62 @@ export const WaliAttendanceView: React.FC = () => {
   const dailyAttendanceRate =
     recordedToday > 0 ? Math.round((countH / recordedToday) * 100) : null;
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     const rows = classStudents.map((st, idx) => {
       const data = studentDailyStatus[st.id];
       return {
-        No: idx + 1,
-        NIS: st.nis,
-        NISN: st.nisn,
-        'Nama Siswa': st.name,
-        Gender: st.gender,
-        Kelas: st.classId,
-        'Tanggal Rekap': selectedDate,
-        'Status Kehadiran': data?.status || 'Belum Ada Sesi',
-        'Catatan Guru Mapel': data?.notes.join('; ') || '-',
-        'Total Hadir (Semester)': data?.cumulative.hadir || 0,
-        'Total Sakit (Semester)': data?.cumulative.sakit || 0,
-        'Total Izin (Semester)': data?.cumulative.izin || 0,
-        'Total Alpa (Semester)': data?.cumulative.alpa || 0,
+        no: idx + 1,
+        nis: st.nis,
+        nisn: st.nisn,
+        nama: st.name,
+        gender: st.gender,
+        kelas: st.classId,
+        tanggal: selectedDate,
+        status: data?.status || 'Belum Ada Sesi',
+        catatan: data?.notes.join('; ') || '-',
+        hadir: data?.cumulative.hadir || 0,
+        sakit: data?.cumulative.sakit || 0,
+        izin: data?.cumulative.izin || 0,
+        alpa: data?.cumulative.alpa || 0,
       };
     });
 
-    exportToExcel(rows, `Rekap_Kehadiran_${myClassId}`, `Rekap_Presensi_Harian_Kelas_${myClassId}_${selectedDate}`);
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Kehadiran ${myClassId}`,
+      filename: `Rekap_Presensi_Harian_Kelas_${myClassId}_${selectedDate}.xlsx`,
+      documentTitle: `REKAPITULASI PRESENSI HARIAN & AKUMULASI SEMESTER — KELAS ${myClassId}`,
+      metaRows: [
+        { label: 'Rombongan Belajar', value: `Kelas ${myClassId}` },
+        { label: 'Tanggal Rekap', value: selectedDate },
+        { label: 'Wali Kelas', value: myClassRoom?.homeroomTeacherName || currentUser?.name || '-' },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+      ],
+      summaryText: `Ringkasan Harian (${selectedDate}): ${countH} Hadir · ${countS} Sakit · ${countI} Izin · ${countA} Alpa · Tingkat Kehadiran: ${dailyAttendanceRate !== null ? `${dailyAttendanceRate}%` : '-'}`,
+      theme: 'blue',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+        { header: 'NISN', key: 'nisn', width: 14, align: 'center' },
+        { header: 'Nama Peserta Didik', key: 'nama', width: 26, align: 'left', bold: true },
+        { header: 'L/P', key: 'gender', width: 6, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+        { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+        { header: 'Status Hari Ini', key: 'status', width: 16, align: 'center', bold: true },
+        { header: 'Catatan Guru Mapel', key: 'catatan', width: 28, align: 'left' },
+        { header: 'Hadir (Sem)', key: 'hadir', width: 11, align: 'center' },
+        { header: 'Sakit (Sem)', key: 'sakit', width: 11, align: 'center' },
+        { header: 'Izin (Sem)', key: 'izin', width: 10, align: 'center' },
+        { header: 'Alpa (Sem)', key: 'alpa', width: 10, align: 'center' },
+      ],
+      rows,
+      signature: {
+        rightTitle: `Wali Kelas ${myClassId}`,
+        rightName: myClassRoom?.homeroomTeacherName || currentUser?.name || 'Wali Kelas',
+        rightNip: walasNip,
+      },
+    });
   };
 
   if (!myClassId) {

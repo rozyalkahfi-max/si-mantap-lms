@@ -22,7 +22,7 @@ import {
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { Student, ViolationRecord } from '../../types';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel, OfficialExcelColumn } from '../../utils/officialExcelExport';
 import { isTeacherBK } from '../../utils/storage';
 import {
   JournalPeriodMode,
@@ -651,22 +651,55 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast('PDF Rekap Terpadu Seluruh Serahan (Guru Mapel, Walas & BK) berhasil diunduh.');
   };
 
-  const handlePrintSchoolSummaryExcel = () => {
+  const handlePrintSchoolSummaryExcel = async () => {
     const rows = schoolSummaryMatrix.map((r, idx) => ({
-      No: idx + 1,
-      Kelas: r.classId,
-      'Wali Kelas': r.homeroomTeacher,
-      'Jumlah Siswa': r.studentCount,
-      'Jurnal KBM (Guru Mapel)': r.kbmSessions,
-      'Nilai Masuk (Guru Mapel)': r.gradedEntries,
-      'Penilaian Sikap (Walas)': r.attitudeCount,
-      'Total Pelanggaran': r.violationCount,
-      'Prioritas BK (>30 Poin)': r.priorityBkCount,
-      'Sesi Konseling (BK)': r.counselingCount,
-      'Laporan Piket': r.picketReportCount,
+      no: idx + 1,
+      kelas: r.classId,
+      waliKelas: r.homeroomTeacher,
+      siswa: r.studentCount,
+      kbm: r.kbmSessions,
+      nilai: r.gradedEntries,
+      sikap: r.attitudeCount,
+      pelanggaran: r.violationCount,
+      prioritasBk: r.priorityBkCount,
+      konseling: r.counselingCount,
+      piket: r.picketReportCount,
     }));
-    exportToExcel(rows, 'Rekap Terpadu', `Rekap_Terpadu_Serahan_Sekolah_${getTodayISODate()}.xlsx`);
-    showToast('File Excel Rekap Terpadu Sekolah berhasil diunduh.');
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: 'Rekap Terpadu',
+      filename: `Rekap_Terpadu_Serahan_Sekolah_${getTodayISODate()}.xlsx`,
+      documentTitle: 'LAPORAN REKAPITULASI TERPADU SERAHAN DATA GURU MAPEL, WALI KELAS & GURU BK',
+      metaRows: [
+        { label: 'Cakupan Laporan', value: `Seluruh Rombongan Belajar (${schoolSummaryMatrix.length} Kelas)` },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Administrator', value: currentUser?.name || 'Admin Operator Sekolah' },
+        { label: 'Total Peserta Didik', value: `${schoolTotals.students} Siswa Aktif` },
+      ],
+      summaryText: `Total Serahan Terpadu: ${schoolTotals.kbmSessions} Jurnal KBM · ${schoolTotals.grades} Nilai Mapel · ${schoolTotals.attitudes} Penilaian Sikap · ${schoolTotals.violations} Pelanggaran (${schoolTotals.priorityBk} Prioritas BK) · ${schoolTotals.counselings} Sesi Konseling · ${schoolTotals.picketJournals} Jurnal Piket`,
+      theme: 'navy',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 9, align: 'center', bold: true },
+        { header: 'Wali Kelas', key: 'waliKelas', width: 26, align: 'left', bold: true },
+        { header: 'Jumlah Siswa', key: 'siswa', width: 12, align: 'center' },
+        { header: 'Jurnal KBM (Mapel)', key: 'kbm', width: 14, align: 'center' },
+        { header: 'Nilai Masuk (Mapel)', key: 'nilai', width: 14, align: 'center' },
+        { header: 'Sikap (Walas)', key: 'sikap', width: 13, align: 'center' },
+        { header: 'Pelanggaran', key: 'pelanggaran', width: 13, align: 'center' },
+        { header: 'Prioritas BK (>30)', key: 'prioritasBk', width: 14, align: 'center' },
+        { header: 'Konseling (BK)', key: 'konseling', width: 13, align: 'center' },
+        { header: 'Laporan Piket', key: 'piket', width: 13, align: 'center' },
+      ],
+      rows,
+      signature: {
+        rightTitle: 'Admin Operator Sekolah',
+        rightName: currentUser?.name || 'Administrator Sekolah',
+        rightNip: '-',
+      },
+    });
+    showToast('Excel Rekap Terpadu Sekolah (dengan Kop & 2 Logo Resmi) berhasil diunduh.');
   };
 
   // Guru Mapel Handlers
@@ -684,17 +717,18 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Jurnal KBM (${filteredKbmSessions.length} sesi) berhasil diunduh.`);
   };
 
-  const handlePrintKbmExcel = () => {
-    exportTeacherJournalsExcel({
+  const handlePrintKbmExcel = async () => {
+    await exportTeacherJournalsExcel({
       sessions: filteredKbmSessions,
       settings,
       teacherName: selectedTeacherObj?.name || 'Semua Guru Mapel',
+      teacherNip: selectedTeacherObj?.nip,
       teacherCode: selectedTeacherObj?.teacherCode || 'ALL',
-      teacherSubject: selectedTeacherObj?.subject || 'Semua Mata Pelajaran',
+      teacherSubject: selectedTeacherObj?.subject || (selectedClassId !== 'ALL' ? `Kelas ${selectedClassId}` : 'Semua Mata Pelajaran'),
       periodLabel,
       filename: `Admin_Jurnal_KBM_${selectedTeacherObj?.teacherCode || 'SemuaGuru'}_${periodSuffix}.xlsx`,
     });
-    showToast(`Excel Jurnal KBM (${filteredKbmSessions.length} sesi) berhasil diunduh.`);
+    showToast(`Excel Jurnal KBM (${filteredKbmSessions.length} sesi) dengan Kop Resmi berhasil diunduh.`);
   };
 
   const handlePrintMapelGradesPdf = () => {
@@ -715,26 +749,78 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Rekap Nilai Mapel (${filteredMapelGrades.length} data) berhasil diunduh.`);
   };
 
-  const handlePrintMapelGradesExcel = () => {
+  const handlePrintMapelGradesExcel = async () => {
     const rows = filteredMapelGrades.map((g, idx) => ({
-      No: idx + 1,
-      Kelas: g.classId,
-      'Nama Siswa': g.studentName,
-      'Mata Pelajaran': g.subjectName || g.subjectCode,
-      'Kode Guru': g.teacherCode,
-      Tugas: g.scores?.tugas ?? 0,
-      Kuis: g.scores?.kuis ?? 0,
-      Praktik: g.scores?.praktik ?? 0,
-      Proyek: g.scores?.proyek ?? 0,
-      PH: g.scores?.ph ?? 0,
-      PTS: g.scores?.pts ?? 0,
-      PAS: g.scores?.pas ?? 0,
-      'Nilai Akhir': g.finalScore,
-      Predikat: g.letterGrade,
-      Status: g.status,
+      no: idx + 1,
+      kelas: g.classId,
+      namaSiswa: g.studentName,
+      mapel: g.subjectName || g.subjectCode,
+      kodeGuru: g.teacherCode,
+      tugas: g.scores?.tugas ?? 0,
+      kuis: g.scores?.kuis ?? 0,
+      praktik: g.scores?.praktik ?? 0,
+      proyek: g.scores?.proyek ?? 0,
+      ph: g.scores?.ph ?? 0,
+      pts: g.scores?.pts ?? 0,
+      pas: g.scores?.pas ?? 0,
+      nilaiAkhir: g.finalScore,
+      predikat: g.letterGrade,
+      status: g.status,
     }));
-    exportToExcel(rows, 'Nilai Mapel', `Admin_Nilai_Mapel_${selectedClassId}_${getTodayISODate()}.xlsx`);
-    showToast(`Excel Rekap Nilai Mapel (${rows.length} baris) berhasil diunduh.`);
+
+    const avgFinal =
+      filteredMapelGrades.length > 0
+        ? (
+            filteredMapelGrades.reduce((sum, g) => sum + (g.finalScore || 0), 0) /
+            filteredMapelGrades.length
+          ).toFixed(1)
+        : '0';
+    const tuntasCount = filteredMapelGrades.filter((g) => (g.finalScore || 0) >= 75).length;
+    const tuntasPct =
+      filteredMapelGrades.length > 0
+        ? Math.round((tuntasCount / filteredMapelGrades.length) * 100)
+        : 0;
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: 'Nilai Mapel',
+      filename: `Admin_Nilai_Mapel_${selectedClassId}_${getTodayISODate()}.xlsx`,
+      documentTitle: 'REKAPITULASI NILAI MATA PELAJARAN (SERAHAN GURU MAPEL)',
+      metaRows: [
+        { label: 'Guru Mata Pelajaran', value: selectedTeacherObj ? `${selectedTeacherObj.name} (${selectedTeacherObj.teacherCode})` : 'Semua Guru Mata Pelajaran' },
+        { label: 'Kelas / Rombel', value: selectedClassId !== 'ALL' ? `Kelas ${selectedClassId}` : 'Semua Kelas' },
+        { label: 'Mata Pelajaran', value: selectedSubjectCode !== 'ALL' ? selectedSubjectCode : 'Semua Mata Pelajaran' },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+      ],
+      summaryText: `Ringkasan Nilai: ${filteredMapelGrades.length} Entri Nilai · Rata-Rata Akhir: ${avgFinal} · Ketuntasan (KKM 75): ${tuntasCount} Siswa (${tuntasPct}%)`,
+      theme: 'navy',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+        { header: 'Nama Siswa', key: 'namaSiswa', width: 26, align: 'left', bold: true },
+        { header: 'Mata Pelajaran', key: 'mapel', width: 22, align: 'left' },
+        { header: 'Kode Guru', key: 'kodeGuru', width: 10, align: 'center' },
+        { header: 'Tugas', key: 'tugas', width: 8, align: 'center' },
+        { header: 'Kuis', key: 'kuis', width: 8, align: 'center' },
+        { header: 'Praktik', key: 'praktik', width: 8, align: 'center' },
+        { header: 'Proyek', key: 'proyek', width: 8, align: 'center' },
+        { header: 'PH', key: 'ph', width: 7, align: 'center' },
+        { header: 'PTS', key: 'pts', width: 7, align: 'center' },
+        { header: 'PAS', key: 'pas', width: 7, align: 'center' },
+        { header: 'Nilai Akhir', key: 'nilaiAkhir', width: 11, align: 'center', bold: true },
+        { header: 'Predikat', key: 'predikat', width: 10, align: 'center', bold: true },
+        { header: 'Status', key: 'status', width: 14, align: 'center' },
+      ],
+      rows,
+      emptyMessage: 'Belum ada data nilai mata pelajaran yang diserahkan pada filter ini.',
+      signature: {
+        rightTitle: selectedTeacherObj ? 'Guru Mata Pelajaran' : 'Admin Operator Sekolah',
+        rightName: selectedTeacherObj?.name || currentUser?.name || 'Administrator',
+        rightNip: selectedTeacherObj?.nip || '-',
+      },
+    });
+    showToast(`Excel Rekap Nilai Mapel (${rows.length} baris) dengan Kop Resmi berhasil diunduh.`);
   };
 
   const handlePrintPicketPdf = () => {
@@ -752,15 +838,20 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Jurnal Piket (${filteredPicketJournals.length} catatan) berhasil diunduh.`);
   };
 
-  const handlePrintPicketExcel = () => {
-    exportPicketJournalsExcelFile({
+  const handlePrintPicketExcel = async () => {
+    await exportPicketJournalsExcelFile({
       entries: filteredPicketJournals,
       settings,
-      scopeTitle: 'REKAPITULASI JURNAL PIKET GURU (TERINTEGRASI ADMIN)',
+      scopeTitle: selectedTeacherObj
+        ? `REKAPITULASI JURNAL PIKET GURU — ${selectedTeacherObj.name}`
+        : 'REKAPITULASI JURNAL PIKET GURU (TERINTEGRASI ADMIN)',
       periodLabel,
+      officerLabel: selectedTeacherObj ? 'Guru Piket' : 'Admin Operator Sekolah',
+      officerName: selectedTeacherObj?.name || currentUser?.name || 'Administrator',
+      officerNip: selectedTeacherObj?.nip || '-',
       filename: `Admin_Jurnal_Piket_${periodSuffix}.xlsx`,
     });
-    showToast(`Excel Jurnal Piket (${filteredPicketJournals.length} catatan) berhasil diunduh.`);
+    showToast(`Excel Jurnal Piket (${filteredPicketJournals.length} catatan) dengan Kop Resmi berhasil diunduh.`);
   };
 
   // Wali Kelas Handlers
@@ -781,23 +872,60 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Leger Nilai Resmi Kelas ${effectiveWalasClassId} berhasil diunduh.`);
   };
 
-  const handlePrintWalasLegerExcel = () => {
+  const handlePrintWalasLegerExcel = async () => {
+    const columns: OfficialExcelColumn[] = [
+      { header: 'No', key: 'no', width: 5, align: 'center' },
+      { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+      { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+      ...legerDisplaySubjects.map((s): OfficialExcelColumn => ({
+        header: s.code,
+        key: `sub_${s.code}`,
+        width: 8,
+        align: 'center',
+      })),
+      { header: 'Jumlah', key: 'jumlah', width: 10, align: 'center', bold: true },
+      { header: 'Rata-Rata', key: 'rataRata', width: 11, align: 'center', bold: true },
+      { header: 'Peringkat', key: 'peringkat', width: 11, align: 'center', bold: true },
+    ];
+
     const rows = legerRows.map((r, idx) => {
       const base: Record<string, string | number> = {
-        No: idx + 1,
-        NIS: r.student.nis,
-        'Nama Siswa': r.student.name,
+        no: idx + 1,
+        nis: r.student.nis,
+        nama: r.student.name,
       };
       legerDisplaySubjects.forEach((s) => {
-        base[s.code] = r.scoreByCode[s.code] ?? '-';
+        base[`sub_${s.code}`] = r.scoreByCode[s.code] ?? '-';
       });
-      base['Jumlah'] = r.subjectCount > 0 ? r.total : '-';
-      base['Rata-Rata'] = r.avg !== null ? r.avg : '-';
-      base['Peringkat'] = r.rank !== null ? r.rank : '-';
+      base.jumlah = r.subjectCount > 0 ? r.total : '-';
+      base.rataRata = r.avg !== null ? r.avg : '-';
+      base.peringkat = r.rank !== null ? r.rank : '-';
       return base;
     });
-    exportToExcel(rows, `Leger ${effectiveWalasClassId}`, `Admin_Leger_Nilai_Kelas_${effectiveWalasClassId}_${getTodayISODate()}.xlsx`);
-    showToast(`Excel Leger Nilai Kelas ${effectiveWalasClassId} berhasil diunduh.`);
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Leger ${effectiveWalasClassId}`,
+      filename: `Admin_Leger_Nilai_Kelas_${effectiveWalasClassId}_${getTodayISODate()}.xlsx`,
+      documentTitle: `LEGER NILAI HASIL BELAJAR TERPADU — KELAS ${effectiveWalasClassId}`,
+      metaRows: [
+        { label: 'Rombongan Belajar', value: `Kelas ${effectiveWalasClassId}` },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Wali Kelas', value: currentWalasClass?.homeroomTeacherName || currentWalasTeacher?.name || '-' },
+        { label: 'Jumlah Peserta Didik', value: `${legerRows.length} Siswa · ${legerDisplaySubjects.length} Mata Pelajaran` },
+      ],
+      theme: 'blue',
+      orientation: 'landscape',
+      columns,
+      rows,
+      emptyMessage: `Belum ada data peserta didik atau nilai pada Kelas ${effectiveWalasClassId}.`,
+      signature: {
+        rightTitle: `Wali Kelas ${effectiveWalasClassId}`,
+        rightName: currentWalasClass?.homeroomTeacherName || currentWalasTeacher?.name || 'Wali Kelas',
+        rightNip: currentWalasTeacher?.nip || '-',
+      },
+    });
+    showToast(`Excel Leger Nilai Kelas ${effectiveWalasClassId} (dengan Kop & 2 Logo Resmi) berhasil diunduh.`);
   };
 
   const handlePrintWalasAttendancePdf = () => {
@@ -817,21 +945,55 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Rekap Kehadiran Kelas ${effectiveWalasClassId} berhasil diunduh.`);
   };
 
-  const handlePrintWalasAttendanceExcel = () => {
+  const handlePrintWalasAttendanceExcel = async () => {
     const rows = walasAttendanceRows.map((r, idx) => ({
-      No: idx + 1,
-      NIS: r.student.nis,
-      'Nama Siswa': r.student.name,
-      Kelas: effectiveWalasClassId,
-      Hadir: r.hadir,
-      Sakit: r.sakit,
-      Izin: r.izin,
-      Alpa: r.alpa,
-      'Total Sesi': r.total,
-      'Persentase Hadir': r.pct !== null ? `${r.pct}%` : '-',
+      no: idx + 1,
+      nis: r.student.nis,
+      nama: r.student.name,
+      kelas: effectiveWalasClassId,
+      hadir: r.hadir,
+      sakit: r.sakit,
+      izin: r.izin,
+      alpa: r.alpa,
+      total: r.total,
+      pct: r.pct !== null ? `${r.pct}%` : '-',
     }));
-    exportToExcel(rows, `Kehadiran ${effectiveWalasClassId}`, `Admin_Rekap_Kehadiran_Kelas_${effectiveWalasClassId}_${periodSuffix}.xlsx`);
-    showToast(`Excel Rekap Kehadiran Kelas ${effectiveWalasClassId} berhasil diunduh.`);
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Kehadiran ${effectiveWalasClassId}`,
+      filename: `Admin_Rekap_Kehadiran_Kelas_${effectiveWalasClassId}_${periodSuffix}.xlsx`,
+      documentTitle: `REKAPITULASI KEHADIRAN PESERTA DIDIK — KELAS ${effectiveWalasClassId}`,
+      documentSubtitle: `Periode: ${periodLabel} · Tahun Pelajaran ${settings.activeAcademicYear} (${settings.activeSemester})`,
+      metaRows: [
+        { label: 'Rombongan Belajar', value: `Kelas ${effectiveWalasClassId}` },
+        { label: 'Periode Rekap', value: periodLabel },
+        { label: 'Wali Kelas', value: currentWalasClass?.homeroomTeacherName || currentWalasTeacher?.name || '-' },
+        { label: 'Total Sesi KBM', value: `${walasAttendanceSessions.length} Sesi Presensi` },
+      ],
+      theme: 'blue',
+      orientation: 'portrait',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'NIS', key: 'nis', width: 13, align: 'center' },
+        { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+        { header: 'Hadir', key: 'hadir', width: 8, align: 'center' },
+        { header: 'Sakit', key: 'sakit', width: 8, align: 'center' },
+        { header: 'Izin', key: 'izin', width: 8, align: 'center' },
+        { header: 'Alpa', key: 'alpa', width: 8, align: 'center' },
+        { header: 'Total Sesi', key: 'total', width: 10, align: 'center' },
+        { header: 'Kehadiran (%)', key: 'pct', width: 13, align: 'center', bold: true },
+      ],
+      rows,
+      emptyMessage: `Belum ada catatan kehadiran untuk Kelas ${effectiveWalasClassId} pada periode ini.`,
+      signature: {
+        rightTitle: `Wali Kelas ${effectiveWalasClassId}`,
+        rightName: currentWalasClass?.homeroomTeacherName || currentWalasTeacher?.name || 'Wali Kelas',
+        rightNip: currentWalasTeacher?.nip || '-',
+      },
+    });
+    showToast(`Excel Rekap Kehadiran Kelas ${effectiveWalasClassId} dengan Kop Resmi berhasil diunduh.`);
   };
 
   const handlePrintAttitudesPdf = () => {
@@ -851,24 +1013,65 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Penilaian Sikap (${filteredAttitudes.length} data) berhasil diunduh.`);
   };
 
-  const handlePrintAttitudesExcel = () => {
+  const handlePrintAttitudesExcel = async () => {
+    const clsObj = selectedClassId !== 'ALL' ? classes.find((c) => c.classId === selectedClassId) : null;
+    const walasTeacher = clsObj
+      ? teachers.find((t) => t.classId === clsObj.classId || t.name === clsObj.homeroomTeacherName)
+      : null;
+
     const rows = filteredAttitudes.map((a, idx) => ({
-      No: idx + 1,
-      Tanggal: a.date,
-      Kelas: a.classId,
-      'Nama Siswa': a.studentName,
-      Penilai: `${a.evaluatorName} (${a.evaluatorRole})`,
-      Disiplin: a.discipline,
-      'Tanggung Jawab': a.responsibility,
-      Kejujuran: a.honesty,
-      'Kerja Sama': a.cooperation,
-      Santun: a.politeness,
-      Peduli: a.care,
-      Keaktifan: a.activeness,
-      Catatan: a.notes,
+      no: idx + 1,
+      tanggal: a.date,
+      kelas: a.classId,
+      namaSiswa: a.studentName,
+      penilai: `${a.evaluatorName} (${a.evaluatorRole})`,
+      disiplin: a.discipline,
+      tanggungJawab: a.responsibility,
+      kejujuran: a.honesty,
+      kerjaSama: a.cooperation,
+      santun: a.politeness,
+      peduli: a.care,
+      keaktifan: a.activeness,
+      catatan: a.notes || '-',
     }));
-    exportToExcel(rows, 'Penilaian Sikap', `Admin_Penilaian_Sikap_${selectedClassId}_${getTodayISODate()}.xlsx`);
-    showToast(`Excel Penilaian Sikap (${rows.length} data) berhasil diunduh.`);
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: 'Penilaian Sikap',
+      filename: `Admin_Penilaian_Sikap_${selectedClassId}_${getTodayISODate()}.xlsx`,
+      documentTitle: 'LAPORAN PENILAIAN SIKAP & BUDI PEKERTI PESERTA DIDIK',
+      metaRows: [
+        { label: 'Cakupan Kelas', value: selectedClassId !== 'ALL' ? `Kelas ${selectedClassId}` : 'Seluruh Rombongan Belajar' },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Penanggung Jawab', value: clsObj?.homeroomTeacherName || currentUser?.name || 'Administrator Sekolah' },
+        { label: 'Total Penilaian', value: `${rows.length} Catatan Sikap` },
+      ],
+      theme: 'indigo',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+        { header: 'Nama Siswa', key: 'namaSiswa', width: 24, align: 'left', bold: true },
+        { header: 'Penilai', key: 'penilai', width: 22, align: 'left' },
+        { header: 'Disiplin', key: 'disiplin', width: 9, align: 'center' },
+        { header: 'Tanggung Jawab', key: 'tanggungJawab', width: 11, align: 'center' },
+        { header: 'Kejujuran', key: 'kejujuran', width: 10, align: 'center' },
+        { header: 'Kerja Sama', key: 'kerjaSama', width: 10, align: 'center' },
+        { header: 'Santun', key: 'santun', width: 9, align: 'center' },
+        { header: 'Peduli', key: 'peduli', width: 9, align: 'center' },
+        { header: 'Keaktifan', key: 'keaktifan', width: 10, align: 'center' },
+        { header: 'Catatan Pembinaan', key: 'catatan', width: 32, align: 'left' },
+      ],
+      rows,
+      emptyMessage: 'Belum ada data penilaian sikap yang diserahkan pada filter ini.',
+      signature: {
+        rightTitle: clsObj ? `Wali Kelas ${clsObj.classId}` : 'Admin Operator Sekolah',
+        rightName: clsObj?.homeroomTeacherName || currentUser?.name || 'Administrator',
+        rightNip: walasTeacher?.nip || '-',
+      },
+    });
+    showToast(`Excel Penilaian Sikap (${rows.length} data) dengan Kop Resmi berhasil diunduh.`);
   };
 
   const handlePrintGuidancePdf = (roleType: 'wali_kelas' | 'guru_bk', targetStudent?: Student | null) => {
@@ -931,24 +1134,82 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF ${fileName} berhasil diunduh dengan Kop Surat resmi.`);
   };
 
-  const handlePrintGuidanceExcel = (roleType: 'wali_kelas' | 'guru_bk') => {
-    const bundle = roleType === 'wali_kelas' ? walasGuidanceBundle : bkGuidanceBundle;
+  const handlePrintGuidanceExcel = async (roleType: 'wali_kelas' | 'guru_bk') => {
+    const isWalas = roleType === 'wali_kelas';
+    const bundle = isWalas ? walasGuidanceBundle : bkGuidanceBundle;
+    const clsObj = selectedClassId !== 'ALL' ? classes.find((c) => c.classId === selectedClassId) : null;
+    const walasObj = clsObj ? teachers.find((t) => t.classId === clsObj.classId) : null;
+
+    const officerTitle = isWalas
+      ? clsObj
+        ? `Wali Kelas ${clsObj.classId}`
+        : 'Koordinator Wali Kelas / Admin'
+      : selectedBkCounselorObj
+      ? 'Guru Bimbingan Konseling (BK)'
+      : 'Koordinator Bimbingan Konseling (BK)';
+
+    const officerName = isWalas
+      ? clsObj?.homeroomTeacherName || currentUser?.name || 'Administrator'
+      : selectedBkCounselorObj?.name || bkTeachers[0]?.name || currentUser?.name || 'Guru BK';
+
+    const officerNip = isWalas
+      ? walasObj?.nip || '-'
+      : selectedBkCounselorObj?.nip || bkTeachers[0]?.nip || '-';
+
     const rows = bundle.summaries.map((s, idx) => ({
-      No: idx + 1,
-      NIS: s.student.nis,
-      'Nama Siswa': s.student.name,
-      Kelas: s.student.classId,
-      'Wali Kelas': s.homeroomTeacherName,
-      'Jumlah Pelanggaran': s.totalViolations,
-      'Akumulasi Poin': s.totalPoints,
-      'Binaan Walas': s.walasGuidedCount,
-      'Sesi BK': s.bkGuidedCount,
-      Pembina: s.guidanceByLabel,
-      Status: s.statusLabel,
+      no: idx + 1,
+      nis: s.student.nis,
+      namaSiswa: s.student.name,
+      kelas: s.student.classId,
+      waliKelas: s.homeroomTeacherName,
+      jmlPelanggaran: s.totalViolations,
+      akumulasiPoin: s.totalPoints,
+      binaanWalas: s.walasGuidedCount,
+      sesiBk: s.bkGuidedCount,
+      pembina: s.guidanceByLabel,
+      status: s.statusLabel,
     }));
-    const prefix = roleType === 'wali_kelas' ? 'Admin_Binaan_Walas' : 'Admin_Binaan_BK';
-    exportToExcel(rows, 'Laporan Binaan', `${prefix}_${selectedClassId}_${getTodayISODate()}.xlsx`);
-    showToast(`Excel Laporan Binaan (${rows.length} siswa) berhasil diunduh.`);
+
+    const totalPointsAll = bundle.summaries.reduce((sum, s) => sum + s.totalPoints, 0);
+    const prefix = isWalas ? 'Admin_Binaan_Walas' : 'Admin_Binaan_BK';
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: isWalas ? 'Binaan Wali Kelas' : 'Binaan Guru BK',
+      filename: `${prefix}_${selectedClassId}_${getTodayISODate()}.xlsx`,
+      documentTitle: isWalas
+        ? 'LAPORAN AKUMULASI BINAAN SISWA MELANGGAR (WALI KELAS)'
+        : 'LAPORAN AKUMULASI BINAAN & PEMBINAAN SISWA (GURU BK)',
+      metaRows: [
+        { label: 'Cakupan Data', value: selectedClassId !== 'ALL' ? `Kelas ${selectedClassId}` : isWalas ? 'Seluruh Kelas (Rekap Wali Kelas)' : selectedBkCounselorObj ? `Binaan ${selectedBkCounselorObj.name}` : 'Seluruh Kelas (Rekap Guru BK)' },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Pejabat Pembina', value: `${officerName} (${officerTitle})` },
+        { label: 'Total Siswa Binaan', value: `${rows.length} Siswa · Akumulasi ${totalPointsAll} Poin` },
+      ],
+      theme: isWalas ? 'blue' : 'rose',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+        { header: 'Nama Peserta Didik', key: 'namaSiswa', width: 25, align: 'left', bold: true },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+        { header: 'Wali Kelas', key: 'waliKelas', width: 22, align: 'left' },
+        { header: 'Jml Pelanggaran', key: 'jmlPelanggaran', width: 12, align: 'center' },
+        { header: 'Akumulasi Poin', key: 'akumulasiPoin', width: 12, align: 'center', bold: true },
+        { header: 'Binaan Walas', key: 'binaanWalas', width: 12, align: 'center' },
+        { header: 'Sesi BK', key: 'sesiBk', width: 10, align: 'center' },
+        { header: 'Pembina', key: 'pembina', width: 22, align: 'left' },
+        { header: 'Status Pembinaan', key: 'status', width: 18, align: 'center', bold: true },
+      ],
+      rows,
+      emptyMessage: 'Belum ada data siswa binaan yang tercatat pada filter ini.',
+      signature: {
+        rightTitle: officerTitle,
+        rightName: officerName,
+        rightNip: officerNip,
+      },
+    });
+    showToast(`Excel Laporan Binaan (${rows.length} siswa) dengan Kop Resmi berhasil diunduh.`);
   };
 
   // Guru BK Counseling & Violations Handlers
@@ -964,22 +1225,59 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Rekap Sesi Konseling BK (${filteredCounselingRecords.length} sesi) berhasil diunduh.`);
   };
 
-  const handlePrintCounselingExcel = () => {
+  const handlePrintCounselingExcel = async () => {
     const rows = filteredCounselingRecords.map((c, idx) => ({
-      No: idx + 1,
-      Tanggal: c.date,
-      Kelas: c.classId,
-      'Nama Siswa': c.studentName,
-      'Total Poin': c.totalPoints,
-      'Guru BK': c.counselorName,
-      'Identifikasi Masalah': c.identifiedProblem,
-      'Metode Layanan': c.counselingMethod,
-      'Hasil Konseling': c.counselingResult,
-      'Rencana Tindak Lanjut': c.actionPlan,
-      Status: c.status,
+      no: idx + 1,
+      tanggal: c.date,
+      kelas: c.classId,
+      namaSiswa: c.studentName,
+      totalPoin: c.totalPoints,
+      guruBk: c.counselorName,
+      masalah: c.identifiedProblem || '-',
+      metode: c.counselingMethod || '-',
+      hasil: c.counselingResult || '-',
+      tindakLanjut: c.actionPlan || '-',
+      status: c.status,
     }));
-    exportToExcel(rows, 'Konseling BK', `Admin_Sesi_Konseling_BK_${getTodayISODate()}.xlsx`);
-    showToast(`Excel Sesi Konseling BK (${rows.length} sesi) berhasil diunduh.`);
+
+    const counselorName = selectedBkCounselorObj?.name || bkTeachers[0]?.name || currentUser?.name || 'Guru BK';
+    const counselorNip = selectedBkCounselorObj?.nip || bkTeachers[0]?.nip || '-';
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: 'Konseling BK',
+      filename: `Admin_Sesi_Konseling_BK_${getTodayISODate()}.xlsx`,
+      documentTitle: 'REKAPITULASI SESI BIMBINGAN & KONSELING (SERAHAN GURU BK)',
+      metaRows: [
+        { label: 'Guru Pembimbing (BK)', value: selectedBkCounselorObj ? selectedBkCounselorObj.name : 'Semua Guru Bimbingan Konseling' },
+        { label: 'Cakupan Kelas', value: selectedClassId !== 'ALL' ? `Kelas ${selectedClassId}` : 'Semua Kelas' },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Total Layanan', value: `${rows.length} Sesi Konseling` },
+      ],
+      theme: 'rose',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+        { header: 'Nama Siswa', key: 'namaSiswa', width: 22, align: 'left', bold: true },
+        { header: 'Total Poin', key: 'totalPoin', width: 10, align: 'center', bold: true },
+        { header: 'Guru BK', key: 'guruBk', width: 20, align: 'left' },
+        { header: 'Identifikasi Masalah', key: 'masalah', width: 26, align: 'left' },
+        { header: 'Metode Layanan', key: 'metode', width: 20, align: 'left' },
+        { header: 'Hasil Konseling', key: 'hasil', width: 26, align: 'left' },
+        { header: 'Rencana Tindak Lanjut', key: 'tindakLanjut', width: 24, align: 'left' },
+        { header: 'Status', key: 'status', width: 14, align: 'center', bold: true },
+      ],
+      rows,
+      emptyMessage: 'Belum ada sesi bimbingan dan konseling yang diserahkan pada filter ini.',
+      signature: {
+        rightTitle: 'Guru Bimbingan Konseling (BK)',
+        rightName: counselorName,
+        rightNip: counselorNip,
+      },
+    });
+    showToast(`Excel Sesi Konseling BK (${rows.length} sesi) dengan Kop Resmi berhasil diunduh.`);
   };
 
   const handlePrintViolationsPdf = () => {
@@ -995,22 +1293,61 @@ export const AdminPrintCenterView: React.FC = () => {
     showToast(`PDF Rekap Pelanggaran (${filteredViolations.length} kasus) berhasil diunduh.`);
   };
 
-  const handlePrintViolationsExcel = () => {
+  const handlePrintViolationsExcel = async () => {
     const rows = filteredViolations.map((v, idx) => ({
-      No: idx + 1,
-      Tanggal: v.date,
-      Kelas: v.classId,
-      'Nama Siswa': v.studentName,
-      Kategori: v.category,
-      'Jenis Pelanggaran': v.violationType || v.violationName || '-',
-      Poin: v.points,
-      'Total Poin Siswa': getStudentPoints(v.studentId),
-      Pelapor: v.reporterName,
-      'Tindak Lanjut': v.followUp || '-',
-      Status: v.status || 'Tercatat',
+      no: idx + 1,
+      tanggal: v.date,
+      kelas: v.classId,
+      namaSiswa: v.studentName,
+      kategori: v.category,
+      jenis: v.violationType || v.violationName || '-',
+      poin: v.points,
+      totalPoin: getStudentPoints(v.studentId),
+      pelapor: v.reporterName,
+      tindakLanjut: v.followUp || '-',
+      status: v.status || 'Tercatat',
     }));
-    exportToExcel(rows, 'Pelanggaran', `Admin_Rekap_Pelanggaran_${selectedClassId}_${getTodayISODate()}.xlsx`);
-    showToast(`Excel Rekap Pelanggaran (${rows.length} kasus) berhasil diunduh.`);
+
+    const totalPoinKasus = filteredViolations.reduce((sum, v) => sum + (v.points || 0), 0);
+    const signeeTitle = selectedBkCounselorObj ? 'Guru Bimbingan Konseling (BK)' : 'Koordinator Kesiswaan / Guru BK';
+    const signeeName = selectedBkCounselorObj?.name || bkTeachers[0]?.name || currentUser?.name || 'Guru BK';
+    const signeeNip = selectedBkCounselorObj?.nip || bkTeachers[0]?.nip || '-';
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: 'Rekap Pelanggaran',
+      filename: `Admin_Rekap_Pelanggaran_${selectedClassId}_${getTodayISODate()}.xlsx`,
+      documentTitle: 'REKAPITULASI PELANGGARAN TATA TERTIB & KEDISIPLINAN SISWA',
+      metaRows: [
+        { label: 'Cakupan Data', value: `${selectedClassId !== 'ALL' ? `Kelas ${selectedClassId}` : 'Semua Kelas'}${onlyPriorityBk ? ' · Prioritas BK (>30 Poin)' : ''}` },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Penanggung Jawab', value: `${signeeName} (${signeeTitle})` },
+        { label: 'Total Kasus', value: `${rows.length} Pelanggaran · Akumulasi +${totalPoinKasus} Poin` },
+      ],
+      theme: 'rose',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+        { header: 'Nama Siswa', key: 'namaSiswa', width: 24, align: 'left', bold: true },
+        { header: 'Kategori', key: 'kategori', width: 11, align: 'center' },
+        { header: 'Jenis Pelanggaran', key: 'jenis', width: 30, align: 'left' },
+        { header: 'Poin', key: 'poin', width: 8, align: 'center', bold: true },
+        { header: 'Total Poin Siswa', key: 'totalPoin', width: 12, align: 'center', bold: true },
+        { header: 'Pelapor', key: 'pelapor', width: 22, align: 'left' },
+        { header: 'Tindak Lanjut', key: 'tindakLanjut', width: 26, align: 'left' },
+        { header: 'Status', key: 'status', width: 14, align: 'center' },
+      ],
+      rows,
+      emptyMessage: 'Belum ada catatan pelanggaran tata tertib pada filter ini.',
+      signature: {
+        rightTitle: signeeTitle,
+        rightName: signeeName,
+        rightNip: signeeNip,
+      },
+    });
+    showToast(`Excel Rekap Pelanggaran (${rows.length} kasus) dengan Kop Resmi berhasil diunduh.`);
   };
 
   // Period filter widget (reused for KBM, Piket, Kehadiran)

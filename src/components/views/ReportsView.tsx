@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
 
 export const ReportsView: React.FC = () => {
@@ -232,61 +232,184 @@ export const ReportsView: React.FC = () => {
     getStudentPoints,
   ]);
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const walasName = currentClassRoom?.homeroomTeacherName || homeroomTeacher?.name || 'Wali Kelas';
+    const walasNip = homeroomTeacher?.nip || '-';
+    const todayIso = new Date().toISOString().slice(0, 10);
+
     if (selectedReportType === 'attendance') {
       const data = reportRows.map((r) => ({
-        No: r.no,
-        NIS: r.student.nis,
-        NISN: r.student.nisn,
-        'Nama Siswa': r.student.name,
-        Kelas: r.student.classId,
-        Hadir: r.hadir,
-        Sakit: r.sakit,
-        Izin: r.izin,
-        Alpa: r.alpa,
-        'Persentase Kehadiran': r.attPct,
+        no: r.no,
+        nis: r.student.nis,
+        nisn: r.student.nisn,
+        nama: r.student.name,
+        kelas: r.student.classId,
+        hadir: r.hadir,
+        sakit: r.sakit,
+        izin: r.izin,
+        alpa: r.alpa,
+        pct: r.attPct,
       }));
-      exportToExcel(data, `Presensi_${selectedClass}`, `Laporan_Kehadiran_Kelas_${selectedClass}`);
+      await exportOfficialStyledExcel({
+        settings,
+        sheetName: `Presensi ${selectedClass}`,
+        filename: `Laporan_Kehadiran_Kelas_${selectedClass}_${todayIso}.xlsx`,
+        documentTitle: `REKAPITULASI KEHADIRAN PESERTA DIDIK — KELAS ${selectedClass}`,
+        metaRows: [
+          { label: 'Rombongan Belajar', value: `Kelas ${selectedClass}` },
+          { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+          { label: 'Wali Kelas', value: walasName },
+          { label: 'Jumlah Peserta Didik', value: `${data.length} Siswa` },
+        ],
+        theme: 'blue',
+        orientation: 'portrait',
+        columns: [
+          { header: 'No', key: 'no', width: 5, align: 'center' },
+          { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+          { header: 'NISN', key: 'nisn', width: 14, align: 'center' },
+          { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+          { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+          { header: 'Hadir', key: 'hadir', width: 8, align: 'center' },
+          { header: 'Sakit', key: 'sakit', width: 8, align: 'center' },
+          { header: 'Izin', key: 'izin', width: 8, align: 'center' },
+          { header: 'Alpa', key: 'alpa', width: 8, align: 'center' },
+          { header: 'Kehadiran (%)', key: 'pct', width: 13, align: 'center', bold: true },
+        ],
+        rows: data,
+        signature: {
+          rightTitle: `Wali Kelas ${selectedClass}`,
+          rightName: walasName,
+          rightNip: walasNip,
+        },
+      });
     } else if (selectedReportType === 'violations') {
       const classVio = violations.filter((v) => v.classId === selectedClass);
       const data = classVio.map((v, idx) => ({
-        No: idx + 1,
-        Tanggal: v.date,
-        'Nama Siswa': v.studentName,
-        Kelas: v.classId,
-        Kategori: v.category,
-        'Jenis Pelanggaran': v.violationType,
-        Poin: v.points,
-        Pelapor: v.reporterName,
-        Status: v.status,
+        no: idx + 1,
+        tanggal: v.date,
+        nama: v.studentName,
+        kelas: v.classId,
+        kategori: v.category,
+        jenis: v.violationType || v.violationName || '-',
+        poin: v.points,
+        pelapor: v.reporterName,
+        status: v.status || 'Tercatat',
       }));
-      exportToExcel(data, `Pelanggaran_${selectedClass}`, `Laporan_Pelanggaran_${selectedClass}_${Date.now()}`);
+      await exportOfficialStyledExcel({
+        settings,
+        sheetName: `Pelanggaran ${selectedClass}`,
+        filename: `Laporan_Pelanggaran_${selectedClass}_${todayIso}.xlsx`,
+        documentTitle: `REKAPITULASI PELANGGARAN TATA TERTIB — KELAS ${selectedClass}`,
+        metaRows: [
+          { label: 'Rombongan Belajar', value: `Kelas ${selectedClass}` },
+          { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+          { label: 'Wali Kelas', value: walasName },
+          { label: 'Total Kasus', value: `${data.length} Pelanggaran` },
+        ],
+        theme: 'rose',
+        orientation: 'landscape',
+        columns: [
+          { header: 'No', key: 'no', width: 5, align: 'center' },
+          { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+          { header: 'Nama Siswa', key: 'nama', width: 25, align: 'left', bold: true },
+          { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+          { header: 'Kategori', key: 'kategori', width: 12, align: 'center' },
+          { header: 'Jenis Pelanggaran', key: 'jenis', width: 32, align: 'left' },
+          { header: 'Poin', key: 'poin', width: 8, align: 'center', bold: true },
+          { header: 'Pelapor', key: 'pelapor', width: 22, align: 'left' },
+          { header: 'Status', key: 'status', width: 14, align: 'center' },
+        ],
+        rows: data,
+        signature: {
+          rightTitle: isGuruBk ? 'Guru Bimbingan Konseling (BK)' : `Wali Kelas ${selectedClass}`,
+          rightName: isGuruBk ? currentUser?.name || 'Guru BK' : walasName,
+          rightNip: isGuruBk ? '-' : walasNip,
+        },
+      });
     } else if (selectedReportType === 'counseling') {
       const classCounseling = counselingRecords.filter((c) => c.classId === selectedClass);
       const data = classCounseling.map((c, idx) => ({
-        No: idx + 1,
-        Tanggal: c.date,
-        'Nama Siswa': c.studentName,
-        Kelas: c.classId,
-        'Guru BK': c.counselorName,
-        'Topik / Permasalahan': c.identifiedProblem,
-        Tindakan: c.counselingMethod,
-        'Tindak Lanjut': c.followUp,
-        Status: c.status,
+        no: idx + 1,
+        tanggal: c.date,
+        nama: c.studentName,
+        kelas: c.classId,
+        guruBk: c.counselorName,
+        masalah: c.identifiedProblem || '-',
+        metode: c.counselingMethod || '-',
+        tindakLanjut: c.followUp || c.actionPlan || '-',
+        status: c.status,
       }));
-      exportToExcel(data, `Laporan_BK_${selectedClass}`, `Laporan_Pembinaan_BK_${selectedClass}_${Date.now()}`);
+      await exportOfficialStyledExcel({
+        settings,
+        sheetName: `Laporan BK ${selectedClass}`,
+        filename: `Laporan_Pembinaan_BK_${selectedClass}_${todayIso}.xlsx`,
+        documentTitle: `LAPORAN BIMBINGAN & KONSELING (BK) — KELAS ${selectedClass}`,
+        metaRows: [
+          { label: 'Rombongan Belajar', value: `Kelas ${selectedClass}` },
+          { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+          { label: 'Penanggung Jawab', value: isGuruBk ? currentUser?.name || 'Guru BK' : walasName },
+          { label: 'Total Layanan', value: `${data.length} Sesi Konseling` },
+        ],
+        theme: 'rose',
+        orientation: 'landscape',
+        columns: [
+          { header: 'No', key: 'no', width: 5, align: 'center' },
+          { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+          { header: 'Nama Siswa', key: 'nama', width: 24, align: 'left', bold: true },
+          { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+          { header: 'Guru BK', key: 'guruBk', width: 22, align: 'left' },
+          { header: 'Topik / Permasalahan', key: 'masalah', width: 28, align: 'left' },
+          { header: 'Tindakan / Metode', key: 'metode', width: 22, align: 'left' },
+          { header: 'Tindak Lanjut', key: 'tindakLanjut', width: 26, align: 'left' },
+          { header: 'Status', key: 'status', width: 14, align: 'center', bold: true },
+        ],
+        rows: data,
+        signature: {
+          rightTitle: 'Guru Bimbingan Konseling (BK)',
+          rightName: classCounseling[0]?.counselorName || currentUser?.name || 'Guru BK',
+          rightNip: '-',
+        },
+      });
     } else {
       const ranked = [...reportRows].sort((a, b) => (b.avgGrade ?? -1) - (a.avgGrade ?? -1));
       const leger = ranked.map((r, idx) => ({
-        Peringkat: r.avgGrade !== null ? idx + 1 : '-',
-        NIS: r.student.nis,
-        'Nama Siswa': r.student.name,
-        Kelas: r.student.classId,
-        'Mapel Ternilai': r.subjectCount,
-        'Rata-Rata Nilai': r.avgGrade ?? '-',
-        Status: r.badgeText,
+        peringkat: r.avgGrade !== null ? idx + 1 : '-',
+        nis: r.student.nis,
+        nama: r.student.name,
+        kelas: r.student.classId,
+        mapelTernilai: r.subjectCount,
+        rataRata: r.avgGrade ?? '-',
+        status: r.badgeText,
       }));
-      exportToExcel(leger, `Leger_${selectedClass}`, `Leger_Nilai_${selectedClass}`);
+      await exportOfficialStyledExcel({
+        settings,
+        sheetName: `Leger ${selectedClass}`,
+        filename: `Leger_Nilai_${selectedClass}_${todayIso}.xlsx`,
+        documentTitle: `LEGER RINGKASAN NILAI HASIL BELAJAR — KELAS ${selectedClass}`,
+        metaRows: [
+          { label: 'Rombongan Belajar', value: `Kelas ${selectedClass}` },
+          { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+          { label: 'Wali Kelas', value: walasName },
+          { label: 'Jumlah Peserta Didik', value: `${leger.length} Siswa` },
+        ],
+        theme: 'navy',
+        orientation: 'portrait',
+        columns: [
+          { header: 'Peringkat', key: 'peringkat', width: 11, align: 'center', bold: true },
+          { header: 'NIS', key: 'nis', width: 13, align: 'center' },
+          { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+          { header: 'Kelas', key: 'kelas', width: 9, align: 'center' },
+          { header: 'Mapel Ternilai', key: 'mapelTernilai', width: 14, align: 'center' },
+          { header: 'Rata-Rata Nilai', key: 'rataRata', width: 15, align: 'center', bold: true },
+          { header: 'Status', key: 'status', width: 16, align: 'center', bold: true },
+        ],
+        rows: leger,
+        signature: {
+          rightTitle: `Wali Kelas ${selectedClass}`,
+          rightName: walasName,
+          rightNip: walasNip,
+        },
+      });
     }
   };
 

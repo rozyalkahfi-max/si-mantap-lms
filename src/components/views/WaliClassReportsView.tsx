@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
 import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
 
@@ -172,39 +172,104 @@ export const WaliClassReportsView: React.FC = () => {
   }, [gradesData]);
 
   // Export handlers
-  const handleExportAttendanceExcel = () => {
+  const handleExportAttendanceExcel = async () => {
     const rows = attendanceData.map((d) => ({
-      No: d.no,
-      NIS: d.student.nis,
-      NISN: d.student.nisn,
-      'Nama Siswa': d.student.name,
-      Gender: d.student.gender,
-      Kelas: myClassId,
-      'Total Hadir': d.hadir,
-      'Total Sakit': d.sakit,
-      'Total Izin': d.izin,
-      'Total Alpa': d.alpa,
-      'Persentase Kehadiran': d.rate,
-      'Status Evaluasi': d.evaluation,
+      no: d.no,
+      nis: d.student.nis,
+      nisn: d.student.nisn,
+      nama: d.student.name,
+      gender: d.student.gender,
+      kelas: myClassId,
+      hadir: d.hadir,
+      sakit: d.sakit,
+      izin: d.izin,
+      alpa: d.alpa,
+      rate: d.rate,
+      evaluation: d.evaluation,
     }));
-    exportToExcel(rows, `Kehadiran_${myClassId}`, `Laporan_Kehadiran_Siswa_${myClassId}_${Date.now()}`);
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Kehadiran ${myClassId}`,
+      filename: `Laporan_Kehadiran_Siswa_${myClassId}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      documentTitle: `LAPORAN REKAPITULASI KEHADIRAN PESERTA DIDIK — KELAS ${myClassId}`,
+      metaRows: [
+        { label: 'Rombongan Belajar', value: `Kelas ${myClassId}` },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Wali Kelas', value: myClassRoom?.homeroomTeacherName || currentUser?.name || '-' },
+        { label: 'Rata-Rata Kehadiran', value: `${classAvgAttendance} (${classStudents.length} Siswa)` },
+      ],
+      theme: 'blue',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+        { header: 'NISN', key: 'nisn', width: 14, align: 'center' },
+        { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+        { header: 'L/P', key: 'gender', width: 6, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+        { header: 'Hadir', key: 'hadir', width: 8, align: 'center' },
+        { header: 'Sakit', key: 'sakit', width: 8, align: 'center' },
+        { header: 'Izin', key: 'izin', width: 8, align: 'center' },
+        { header: 'Alpa', key: 'alpa', width: 8, align: 'center' },
+        { header: 'Kehadiran (%)', key: 'rate', width: 13, align: 'center', bold: true },
+        { header: 'Status Evaluasi', key: 'evaluation', width: 18, align: 'center' },
+      ],
+      rows,
+      signature: {
+        rightTitle: `Wali Kelas ${myClassId}`,
+        rightName: myClassRoom?.homeroomTeacherName || currentUser?.name || 'Wali Kelas',
+        rightNip: walasNip,
+      },
+    });
   };
 
-  const handleExportGradesExcel = () => {
+  const handleExportGradesExcel = async () => {
     const rows = gradesData.map((d, idx) => ({
-      Peringkat: d.average !== null ? idx + 1 : '-',
-      NIS: d.student.nis,
-      'Nama Siswa': d.student.name,
-      Kelas: myClassId,
-      'Jumlah Mapel': d.subjectCount,
-      'Rerata Formatif': d.formatifAvg ?? '-',
-      'Rerata Sumatif': d.sumatifAvg ?? '-',
-      'Nilai Akhir Rata-Rata': d.average ?? '-',
-      Predikat: d.predicate,
-      'Status KKM (75)':
-        d.isPassed === null ? 'BELUM DINILAI' : d.isPassed ? 'TUNTAS' : 'REMEDIAL',
+      peringkat: d.average !== null ? idx + 1 : '-',
+      nis: d.student.nis,
+      nama: d.student.name,
+      kelas: myClassId,
+      jmlMapel: d.subjectCount,
+      formatif: d.formatifAvg ?? '-',
+      sumatif: d.sumatifAvg ?? '-',
+      akhir: d.average ?? '-',
+      predikat: d.predicate,
+      status: d.isPassed === null ? 'BELUM DINILAI' : d.isPassed ? 'TUNTAS' : 'REMEDIAL',
     }));
-    exportToExcel(rows, `Nilai_${myClassId}`, `Laporan_Nilai_Siswa_${myClassId}_${Date.now()}`);
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Nilai ${myClassId}`,
+      filename: `Laporan_Nilai_Siswa_${myClassId}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      documentTitle: `LAPORAN REKAPITULASI NILAI HASIL BELAJAR — KELAS ${myClassId}`,
+      metaRows: [
+        { label: 'Rombongan Belajar', value: `Kelas ${myClassId}` },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Wali Kelas', value: myClassRoom?.homeroomTeacherName || currentUser?.name || '-' },
+        { label: 'Ketuntasan Kelas (KKM 75)', value: `${classPassRate} (${classStudents.length} Siswa)` },
+      ],
+      theme: 'navy',
+      orientation: 'landscape',
+      columns: [
+        { header: 'Peringkat', key: 'peringkat', width: 10, align: 'center', bold: true },
+        { header: 'NIS', key: 'nis', width: 13, align: 'center' },
+        { header: 'Nama Peserta Didik', key: 'nama', width: 28, align: 'left', bold: true },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+        { header: 'Jml Mapel', key: 'jmlMapel', width: 11, align: 'center' },
+        { header: 'Rerata Formatif', key: 'formatif', width: 15, align: 'center' },
+        { header: 'Rerata Sumatif', key: 'sumatif', width: 15, align: 'center' },
+        { header: 'Nilai Akhir', key: 'akhir', width: 13, align: 'center', bold: true },
+        { header: 'Predikat', key: 'predikat', width: 10, align: 'center', bold: true },
+        { header: 'Status KKM (75)', key: 'status', width: 16, align: 'center', bold: true },
+      ],
+      rows,
+      signature: {
+        rightTitle: `Wali Kelas ${myClassId}`,
+        rightName: myClassRoom?.homeroomTeacherName || currentUser?.name || 'Wali Kelas',
+        rightNip: walasNip,
+      },
+    });
   };
 
   if (!myClassId) {

@@ -21,7 +21,7 @@ import {
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { AttendanceStatus } from '../../types';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import {
   consolidateScheduleItems,
   findAttendanceForConsolidated,
@@ -360,8 +360,8 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     return attendanceSessions;
   }, [attendanceSessions, isTeacher, teacherCode, teacherName, teacherProfile, currentUser, adminTeacherFilter]);
 
-  const handleExportRecap = () => {
-    const recapRows = filteredSessions.map((ses) => {
+  const handleExportRecap = async () => {
+    const recapRows = filteredSessions.map((ses, idx) => {
       const recs = Object.values(ses.records);
       const h = recs.filter((s) => s === 'Hadir').length;
       const s = recs.filter((st) => st === 'Sakit').length;
@@ -369,21 +369,55 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       const a = recs.filter((st) => st === 'Alpa').length;
       const rate = recs.length > 0 ? `${Math.round((h / recs.length) * 100)}%` : '0%';
       return {
-        Tanggal: ses.date,
-        Kelas: ses.classId,
-        'Mata Pelajaran': ses.subjectName,
-        'Guru Pengampu': ses.teacherName,
-        Materi: ses.topic,
-        'Total Siswa': recs.length,
-        Hadir: h,
-        Sakit: s,
-        Izin: i,
-        Alpa: a,
-        'Persentase Kehadiran': rate,
+        no: idx + 1,
+        tanggal: ses.date,
+        kelas: ses.classId,
+        mapel: ses.subjectName,
+        guru: ses.teacherName,
+        materi: ses.topic || '-',
+        total: recs.length,
+        hadir: h,
+        sakit: s,
+        izin: i,
+        alpa: a,
+        rate,
       };
     });
 
-    exportToExcel(recapRows, 'Rekap Presensi KBM', `Rekap_Presensi_${teacherCode || 'Guru'}_${Date.now()}`);
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: 'Rekap Presensi KBM',
+      filename: `Rekap_Presensi_${teacherCode || 'Guru'}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      documentTitle: 'REKAPITULASI PRESENSI & JURNAL KEGIATAN BELAJAR MENGAJAR (KBM)',
+      metaRows: [
+        { label: 'Guru Pengampu', value: isTeacher ? `${teacherName} (${teacherCode || '-'})` : adminTeacherFilter === 'all' ? 'Semua Guru Mata Pelajaran' : adminTeacherFilter },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+        { label: 'Mata Pelajaran', value: isTeacher ? primarySubjectName : 'Semua Mata Pelajaran' },
+        { label: 'Total Sesi KBM', value: `${recapRows.length} Pertemuan Tercatat` },
+      ],
+      theme: 'blue',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+        { header: 'Mata Pelajaran', key: 'mapel', width: 22, align: 'left' },
+        { header: 'Guru Pengampu', key: 'guru', width: 24, align: 'left', bold: true },
+        { header: 'Materi / Topik KBM', key: 'materi', width: 34, align: 'left' },
+        { header: 'Total', key: 'total', width: 8, align: 'center' },
+        { header: 'Hadir', key: 'hadir', width: 8, align: 'center' },
+        { header: 'Sakit', key: 'sakit', width: 8, align: 'center' },
+        { header: 'Izin', key: 'izin', width: 8, align: 'center' },
+        { header: 'Alpa', key: 'alpa', width: 8, align: 'center' },
+        { header: 'Kehadiran (%)', key: 'rate', width: 13, align: 'center', bold: true },
+      ],
+      rows: recapRows,
+      signature: {
+        rightTitle: isTeacher ? 'Guru Mata Pelajaran' : 'Admin Operator Sekolah',
+        rightName: isTeacher ? teacherName || currentUser?.name || 'Guru Pengampu' : currentUser?.name || 'Administrator',
+        rightNip: isTeacher ? teacherProfile.teacher?.nip || '-' : '-',
+      },
+    });
   };
 
   return (

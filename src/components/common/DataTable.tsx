@@ -25,6 +25,8 @@ interface DataTableProps<T> {
   filterComponent?: React.ReactNode;
   emptyMessage?: string;
   onRowClick?: (item: T) => void;
+  onCustomExport?: (sortedData: T[]) => void;
+  hideExport?: boolean;
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -41,6 +43,8 @@ export function DataTable<T extends Record<string, any>>({
   filterComponent,
   emptyMessage = 'Tidak ada data yang ditemukan',
   onRowClick,
+  onCustomExport,
+  hideExport = false,
 }: DataTableProps<T>) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortKey, setSortKey] = useState<string | undefined>(defaultSortKey || (columns[0]?.key));
@@ -105,6 +109,10 @@ export function DataTable<T extends Record<string, any>>({
   };
 
   const handleExport = () => {
+    if (onCustomExport) {
+      onCustomExport(sortedData);
+      return;
+    }
     exportToExcel(sortedData, sheetName, exportFilename);
   };
 
@@ -131,14 +139,16 @@ export function DataTable<T extends Record<string, any>>({
 
         <div className="flex items-center gap-2 justify-end flex-wrap">
           {actions}
-          <button
-            onClick={handleExport}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 transition-colors shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
-            title="Ekspor ke Excel (.xlsx)"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Ekspor Excel</span>
-          </button>
+          {!hideExport && (
+            <button
+              onClick={handleExport}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 transition-colors shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
+              title="Ekspor ke Excel (.xlsx)"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span>Ekspor Excel</span>
+            </button>
+          )}
         </div>
       </div>
 

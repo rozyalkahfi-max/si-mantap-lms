@@ -6,6 +6,7 @@ import { ViolationRecord } from '../../types';
 import { isTeacherBK } from '../../utils/storage';
 import { DataTable, ColumnDef } from '../common/DataTable';
 import { getTeacherTaughtClasses, resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 
 export const ViolationView: React.FC = () => {
   const {
@@ -22,6 +23,7 @@ export const ViolationView: React.FC = () => {
     getBKAssignedStudents,
     getBKAssignedClasses,
     teachers,
+    settings,
   } = useSchool();
   const { currentUser, activeRole } = useAuth();
 
@@ -618,6 +620,53 @@ export const ViolationView: React.FC = () => {
         searchKeys={['studentName', 'classId', 'violationType', 'reporterName', 'category']}
         exportFilename={`Data_Pelanggaran_${Date.now()}`}
         sheetName="Catatan Pelanggaran"
+        hideExport={activeRole !== 'admin_operator'}
+        onCustomExport={(sortedRows) => {
+          const rows = sortedRows.map((v, idx) => ({
+            no: idx + 1,
+            tanggal: v.date,
+            kelas: v.classId,
+            namaSiswa: v.studentName,
+            kategori: v.category,
+            jenis: v.violationType || v.violationName || '-',
+            poin: v.points,
+            totalPoin: getStudentPoints(v.studentId),
+            pelapor: v.reporterName,
+            tindakLanjut: v.followUp || '-',
+            status: v.status || 'Tercatat',
+          }));
+          void exportOfficialStyledExcel({
+            settings,
+            sheetName: 'Catatan Pelanggaran',
+            filename: `Laporan_Pelanggaran_Siswa_${new Date().toISOString().slice(0, 10)}.xlsx`,
+            documentTitle: 'REKAPITULASI CATATAN PELANGGARAN TATA TERTIB PESERTA DIDIK',
+            metaRows: [
+              { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+              { label: 'Total Catatan', value: `${rows.length} Kasus Pelanggaran` },
+            ],
+            theme: 'rose',
+            orientation: 'landscape',
+            columns: [
+              { header: 'No', key: 'no', width: 5, align: 'center' },
+              { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+              { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+              { header: 'Nama Siswa', key: 'namaSiswa', width: 24, align: 'left', bold: true },
+              { header: 'Kategori', key: 'kategori', width: 11, align: 'center' },
+              { header: 'Jenis Pelanggaran', key: 'jenis', width: 30, align: 'left' },
+              { header: 'Poin', key: 'poin', width: 8, align: 'center', bold: true },
+              { header: 'Total Poin', key: 'totalPoin', width: 11, align: 'center', bold: true },
+              { header: 'Pelapor', key: 'pelapor', width: 22, align: 'left' },
+              { header: 'Tindak Lanjut', key: 'tindakLanjut', width: 26, align: 'left' },
+              { header: 'Status', key: 'status', width: 14, align: 'center' },
+            ],
+            rows,
+            signature: {
+              rightTitle: 'Admin Operator / Kesiswaan',
+              rightName: currentUser?.name || 'Administrator Sekolah',
+              rightNip: '-',
+            },
+          });
+        }}
       />
 
       {/* Add Violation Modal Connected to Master Rules */}

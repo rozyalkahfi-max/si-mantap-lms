@@ -1,6 +1,5 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import {
   AttendanceSession,
   PicketJournalEntry,
@@ -8,8 +7,8 @@ import {
 } from '../types';
 import { formatJamKeDisplay, getLessonPeriodTime } from './schoolBellSchedule';
 import { getIndonesianDayName } from './teacherScheduleHelper';
-import { downloadWorkbook } from './excel';
 import { drawOfficialPdfHeader } from './pdfHeaderHelper';
+import { exportOfficialStyledExcel } from './officialExcelExport';
 
 export type JournalPeriodMode = 'harian' | 'mingguan' | 'bulanan' | 'semua';
 
@@ -135,86 +134,98 @@ const getAutoTableFinalY = (doc: jsPDF, fallbackY: number): number => {
 /**
  * Exports Picket Journals (Harian / Mingguan / Bulanan / Semua) to Excel (.xlsx)
  */
-export function exportPicketJournalsExcelFile(params: {
+export async function exportPicketJournalsExcelFile(params: {
   entries: PicketJournalEntry[];
   settings: SchoolSettings;
   scopeTitle: string;
   periodLabel: string;
   filename: string;
+  officerLabel?: string;
+  officerName?: string;
+  officerNip?: string;
 }) {
-  const { entries, settings, scopeTitle, periodLabel, filename } = params;
+  const {
+    entries,
+    settings,
+    scopeTitle,
+    periodLabel,
+    filename,
+    officerLabel = 'Guru Piket / Admin Operator',
+    officerName = 'Tim Piket Sekolah',
+    officerNip = '-',
+  } = params;
 
-  const metaRows = [
-    ['DINAS PENDIDIKAN DAN KEBUDAYAAN'],
-    ['KABUPATEN SUKAMARA'],
-    [(settings.schoolName || 'SMP NEGERI 1 SUKAMARA').toUpperCase()],
-    [scopeTitle],
-    [`Periode: ${periodLabel}`],
-    [`Tahun Pelajaran: ${settings.activeAcademicYear} (${settings.activeSemester}) | Dicetak: ${formatIndoDate(getTodayISODate())}`],
-    [],
-    [
-      'No',
-      'Hari',
-      'Tanggal',
-      'Jam Kejadian',
-      'Shift Piket',
-      'Guru Piket',
-      'Kategori',
-      'Nama Siswa',
-      'Kelas',
-      'Alasan / Jenis Pelanggaran',
-      'Status Kembali / Penjemput',
-      'Kronologi / Keterangan',
-      'Tindak Lanjut',
+  const izinCount = entries.filter((e) => e.category === 'izin_siswa').length;
+  const vioCount = entries.filter((e) => e.category === 'pelanggaran_siswa').length;
+  const umumCount = entries.filter((e) => e.category === 'kejadian_umum').length;
+
+  const rows = entries.map((j, idx) => ({
+    no: idx + 1,
+    hari: j.day,
+    tanggal: j.date,
+    jam: `${j.incidentTime} WIB`,
+    shift: formatJamKeDisplay(j.picketPeriod),
+    guruPiket: j.teacherName,
+    kategori:
+      j.category === 'izin_siswa'
+        ? j.leaveType || 'Izin Keluar / Pulang'
+        : j.category === 'pelanggaran_siswa'
+        ? 'Pelanggaran Siswa'
+        : 'Kejadian Luar Kelas',
+    siswa: j.studentName || '-',
+    kelas: j.classId || '-',
+    alasan:
+      j.category === 'izin_siswa'
+        ? j.leaveReason || '-'
+        : j.category === 'pelanggaran_siswa'
+        ? `${j.violationType || '-'} (+${j.violationPoints || 0} Poin)`
+        : '-',
+    statusKembali:
+      j.category === 'izin_siswa'
+        ? `${j.returnStatus || '-'}${j.returnedAt ? ` (${j.returnedAt})` : ''}${j.escortInfo ? ` · ${j.escortInfo}` : ''}`
+        : '-',
+    kronologi: j.description || '-',
+    tindakLanjut: j.followUp || '-',
+  }));
+
+  await exportOfficialStyledExcel({
+    settings,
+    sheetName: 'Jurnal Piket',
+    filename,
+    documentTitle: scopeTitle,
+    documentSubtitle: `Periode: ${periodLabel} · Tahun Pelajaran ${settings.activeAcademicYear} (${settings.activeSemester})`,
+    metaRows: [
+      { label: 'Periode Laporan', value: periodLabel },
+      { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+      { label: 'Penanggung Jawab', value: `${officerName} (${officerLabel})` },
+      { label: 'Total Catatan', value: `${entries.length} Laporan Piket` },
     ],
-  ];
-
-  const dataRows = entries.map((j, idx) => [
-    idx + 1,
-    j.day,
-    j.date,
-    j.incidentTime,
-    formatJamKeDisplay(j.picketPeriod),
-    j.teacherName,
-    j.category === 'izin_siswa'
-      ? j.leaveType || 'Izin Keluar / Pulang'
-      : j.category === 'pelanggaran_siswa'
-      ? 'Pelanggaran Siswa'
-      : 'Kejadian Luar Kelas',
-    j.studentName || '-',
-    j.classId || '-',
-    j.category === 'izin_siswa'
-      ? j.leaveReason || '-'
-      : j.category === 'pelanggaran_siswa'
-      ? `${j.violationType || '-'} (+${j.violationPoints || 0} Poin)`
-      : '-',
-    j.category === 'izin_siswa'
-      ? `${j.returnStatus || '-'}${j.returnedAt ? ` (${j.returnedAt})` : ''}${j.escortInfo ? ` · ${j.escortInfo}` : ''}`
-      : '-',
-    j.description,
-    j.followUp || '-',
-  ]);
-
-  const ws = XLSX.utils.aoa_to_sheet([...metaRows, ...dataRows]);
-  ws['!cols'] = [
-    { wch: 5 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 14 },
-    { wch: 24 },
-    { wch: 22 },
-    { wch: 22 },
-    { wch: 9 },
-    { wch: 28 },
-    { wch: 24 },
-    { wch: 36 },
-    { wch: 24 },
-  ];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Jurnal Piket');
-  downloadWorkbook(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+    summaryText: `Ringkasan Jurnal Piket: ${entries.length} Total Catatan · ${izinCount} Izin Keluar/Pulang · ${vioCount} Pelanggaran Siswa · ${umumCount} Kejadian Umum`,
+    theme: 'emerald',
+    orientation: 'landscape',
+    columns: [
+      { header: 'No', key: 'no', width: 5, align: 'center' },
+      { header: 'Hari', key: 'hari', width: 10, align: 'center' },
+      { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+      { header: 'Jam Kejadian', key: 'jam', width: 12, align: 'center' },
+      { header: 'Shift Piket', key: 'shift', width: 14, align: 'center' },
+      { header: 'Guru Piket', key: 'guruPiket', width: 22, align: 'left', bold: true },
+      { header: 'Kategori', key: 'kategori', width: 20, align: 'left' },
+      { header: 'Nama Siswa', key: 'siswa', width: 22, align: 'left' },
+      { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+      { header: 'Alasan / Jenis Pelanggaran', key: 'alasan', width: 26, align: 'left' },
+      { header: 'Status Kembali / Penjemput', key: 'statusKembali', width: 24, align: 'left' },
+      { header: 'Kronologi / Keterangan', key: 'kronologi', width: 34, align: 'left' },
+      { header: 'Tindak Lanjut', key: 'tindakLanjut', width: 24, align: 'left' },
+    ],
+    rows,
+    emptyMessage: 'Tidak ada catatan jurnal piket pada periode yang dipilih.',
+    signature: {
+      rightTitle: officerLabel,
+      rightName: officerName,
+      rightNip: officerNip,
+    },
+  });
 }
 
 /**
@@ -370,89 +381,97 @@ export const summarizeAttendanceSession = (session: AttendanceSession) => {
 /**
  * Exports Teacher Learning Journal Recap (Rekap Jurnal Mengajar Guru) to Excel (.xlsx)
  */
-export function exportTeacherJournalsExcel(params: {
+export async function exportTeacherJournalsExcel(params: {
   sessions: AttendanceSession[];
   settings: SchoolSettings;
   teacherName: string;
+  teacherNip?: string;
   teacherCode: string;
   teacherSubject: string;
   periodLabel: string;
   filename: string;
 }) {
-  const { sessions, settings, teacherName, teacherCode, teacherSubject, periodLabel, filename } = params;
+  const {
+    sessions,
+    settings,
+    teacherName,
+    teacherNip,
+    teacherCode,
+    teacherSubject,
+    periodLabel,
+    filename,
+  } = params;
 
-  const metaRows = [
-    ['DINAS PENDIDIKAN DAN KEBUDAYAAN'],
-    ['KABUPATEN SUKAMARA'],
-    [(settings.schoolName || 'SMP NEGERI 1 SUKAMARA').toUpperCase()],
-    ['REKAPITULASI JURNAL PEMBELAJARAN GURU'],
-    [`Nama Guru: ${teacherName} (${teacherCode || '-'}) | Mata Pelajaran: ${teacherSubject || '-'}`],
-    [`Periode: ${periodLabel} | Tahun Pelajaran: ${settings.activeAcademicYear} (${settings.activeSemester})`],
-    [],
-    [
-      'No',
-      'Hari',
-      'Tanggal',
-      'Jam Ke',
-      'Pukul',
-      'Kelas',
-      'Mata Pelajaran',
-      'Materi / Topik Pembelajaran',
-      'Catatan Pembelajaran',
-      'Hadir',
-      'Sakit',
-      'Izin',
-      'Alpa',
-      'Total Siswa',
-      'Kehadiran (%)',
-    ],
-  ];
+  let totalHadir = 0;
+  let totalAll = 0;
 
-  const dataRows = sessions.map((ses, idx) => {
+  const rows = sessions.map((ses, idx) => {
     const dayName = getIndonesianDayName(ses.date);
     const bell = getLessonPeriodTime(dayName, ses.period || 1);
     const stat = summarizeAttendanceSession(ses);
-    return [
-      idx + 1,
-      dayName,
-      ses.date,
-      `Jam Ke-${ses.period}`,
-      bell.pukul,
-      ses.classId,
-      ses.subjectName || ses.subjectCode,
-      ses.topic || '-',
-      ses.notes || '-',
-      stat.hadir,
-      stat.sakit,
-      stat.izin,
-      stat.alpa,
-      stat.total,
-      `${stat.pct}%`,
-    ];
+    totalHadir += stat.hadir;
+    totalAll += stat.total;
+    return {
+      no: idx + 1,
+      hari: dayName,
+      tanggal: ses.date,
+      jamKe: `Jam Ke-${ses.period}`,
+      pukul: bell.pukul,
+      kelas: ses.classId,
+      mapel: ses.subjectName || ses.subjectCode,
+      materi: ses.topic || '-',
+      catatan: ses.notes || '-',
+      hadir: stat.hadir,
+      sakit: stat.sakit,
+      izin: stat.izin,
+      alpa: stat.alpa,
+      total: stat.total,
+      pct: `${stat.pct}%`,
+    };
   });
 
-  const ws = XLSX.utils.aoa_to_sheet([...metaRows, ...dataRows]);
-  ws['!cols'] = [
-    { wch: 5 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 11 },
-    { wch: 14 },
-    { wch: 9 },
-    { wch: 24 },
-    { wch: 36 },
-    { wch: 30 },
-    { wch: 7 },
-    { wch: 7 },
-    { wch: 7 },
-    { wch: 7 },
-    { wch: 11 },
-    { wch: 13 },
-  ];
+  const avgPct = totalAll > 0 ? Math.round((totalHadir / totalAll) * 100) : 0;
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Rekap Jurnal Mengajar');
-  downloadWorkbook(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+  await exportOfficialStyledExcel({
+    settings,
+    sheetName: 'Rekap Jurnal Mengajar',
+    filename,
+    documentTitle: 'REKAPITULASI JURNAL PEMBELAJARAN & PRESENSI GURU',
+    documentSubtitle: `Periode: ${periodLabel} · Tahun Pelajaran ${settings.activeAcademicYear} (${settings.activeSemester})`,
+    metaRows: [
+      { label: 'Guru Pengampu', value: `${teacherName} (${teacherCode || '-'})` },
+      { label: 'Periode Laporan', value: periodLabel },
+      { label: 'Mata Pelajaran', value: teacherSubject || '-' },
+      { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+    ],
+    summaryText: `Ringkasan KBM: ${sessions.length} Sesi Pembelajaran Tercatat · Rata-Rata Kehadiran Siswa: ${avgPct}%`,
+    theme: 'blue',
+    orientation: 'landscape',
+    columns: [
+      { header: 'No', key: 'no', width: 5, align: 'center' },
+      { header: 'Hari', key: 'hari', width: 10, align: 'center' },
+      { header: 'Tanggal', key: 'tanggal', width: 12, align: 'center' },
+      { header: 'Jam Ke', key: 'jamKe', width: 11, align: 'center' },
+      { header: 'Pukul', key: 'pukul', width: 13, align: 'center' },
+      { header: 'Kelas', key: 'kelas', width: 8, align: 'center', bold: true },
+      { header: 'Mata Pelajaran', key: 'mapel', width: 22, align: 'left' },
+      { header: 'Materi / Topik Pembelajaran', key: 'materi', width: 34, align: 'left' },
+      { header: 'Catatan Pembelajaran', key: 'catatan', width: 28, align: 'left' },
+      { header: 'Hadir', key: 'hadir', width: 7, align: 'center' },
+      { header: 'Sakit', key: 'sakit', width: 7, align: 'center' },
+      { header: 'Izin', key: 'izin', width: 7, align: 'center' },
+      { header: 'Alpa', key: 'alpa', width: 7, align: 'center' },
+      { header: 'Total', key: 'total', width: 8, align: 'center' },
+      { header: 'Hadir (%)', key: 'pct', width: 10, align: 'center', bold: true },
+    ],
+    rows,
+    emptyMessage: 'Belum ada jurnal pembelajaran yang diserahkan pada periode ini.',
+    signature: {
+      rightTitle: 'Guru Mata Pelajaran',
+      rightName: teacherName,
+      rightNip: teacherNip || '-',
+    },
+  });
 }
 
 /**

@@ -14,7 +14,7 @@ import {
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { StudentGrade, DailyScoreRecord } from '../../types';
-import { exportToExcel } from '../../utils/excel';
+import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { getTeacherSchedules, resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
 
 export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ initialTab = 'per_date' }) => {
@@ -270,7 +270,7 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
     );
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const data = classStudents.map((st, idx) => {
       const sc = rekapScores[st.id] || { tugas: 0, kuis: 0, praktik: 0, proyek: 0, ph: 0, pts: 0, pas: 0 };
       const finalScore = calculateFinal(sc);
@@ -281,26 +281,70 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
       else letter = 'D';
 
       return {
-        No: idx + 1,
-        NIS: st.nis,
-        NISN: st.nisn,
-        'Nama Siswa': st.name,
-        Kelas: st.classId,
-        'Mata Pelajaran': currentSubject?.name || selectedSubjectCode,
-        'Tugas (15%)': sc.tugas,
-        'Kuis (10%)': sc.kuis,
-        'Praktik (15%)': sc.praktik,
-        'Proyek (15%)': sc.proyek,
-        'PH (15%)': sc.ph,
-        'PTS (15%)': sc.pts,
-        'PAS (15%)': sc.pas,
-        'Nilai Akhir': finalScore,
-        Predikat: letter,
-        Ketuntasan: finalScore >= kkm ? 'Tuntas' : 'Belum Tuntas',
+        no: idx + 1,
+        nis: st.nis,
+        nisn: st.nisn,
+        nama: st.name,
+        kelas: st.classId,
+        mapel: currentSubject?.name || selectedSubjectCode,
+        tugas: sc.tugas,
+        kuis: sc.kuis,
+        praktik: sc.praktik,
+        proyek: sc.proyek,
+        ph: sc.ph,
+        pts: sc.pts,
+        pas: sc.pas,
+        nilaiAkhir: finalScore,
+        predikat: letter,
+        ketuntasan: finalScore >= kkm ? 'Tuntas' : 'Belum Tuntas',
       };
     });
 
-    exportToExcel(data, `Rekap_Nilai_${selectedSubjectCode}`, `Rekap_Nilai_${selectedClass}_${selectedSubjectCode}_${Date.now()}`);
+    const tuntasCount = data.filter((r) => r.nilaiAkhir >= kkm).length;
+    const avgClass =
+      data.length > 0
+        ? (data.reduce((sum, r) => sum + r.nilaiAkhir, 0) / data.length).toFixed(1)
+        : '0';
+
+    await exportOfficialStyledExcel({
+      settings,
+      sheetName: `Nilai ${selectedSubjectCode}`,
+      filename: `Rekap_Nilai_${selectedClass}_${selectedSubjectCode}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      documentTitle: `REKAPITULASI NILAI MATA PELAJARAN — ${(currentSubject?.name || selectedSubjectCode).toUpperCase()}`,
+      metaRows: [
+        { label: 'Mata Pelajaran', value: `${currentSubject?.name || selectedSubjectCode} (${selectedSubjectCode})` },
+        { label: 'Rombongan Belajar', value: `Kelas ${selectedClass}` },
+        { label: 'Guru Pengampu', value: teacherProfile.teacherName || currentUser?.name || '-' },
+        { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
+      ],
+      summaryText: `Ringkasan Nilai Kelas ${selectedClass}: ${data.length} Siswa · Rata-Rata Kelas: ${avgClass} · Ketuntasan (KKM ${kkm}): ${tuntasCount} Siswa`,
+      theme: 'navy',
+      orientation: 'landscape',
+      columns: [
+        { header: 'No', key: 'no', width: 5, align: 'center' },
+        { header: 'NIS', key: 'nis', width: 12, align: 'center' },
+        { header: 'NISN', key: 'nisn', width: 14, align: 'center' },
+        { header: 'Nama Peserta Didik', key: 'nama', width: 26, align: 'left', bold: true },
+        { header: 'Kelas', key: 'kelas', width: 8, align: 'center' },
+        { header: 'Mata Pelajaran', key: 'mapel', width: 20, align: 'left' },
+        { header: 'Tugas (15%)', key: 'tugas', width: 10, align: 'center' },
+        { header: 'Kuis (10%)', key: 'kuis', width: 10, align: 'center' },
+        { header: 'Praktik (15%)', key: 'praktik', width: 11, align: 'center' },
+        { header: 'Proyek (15%)', key: 'proyek', width: 11, align: 'center' },
+        { header: 'PH (15%)', key: 'ph', width: 9, align: 'center' },
+        { header: 'PTS (15%)', key: 'pts', width: 9, align: 'center' },
+        { header: 'PAS (15%)', key: 'pas', width: 9, align: 'center' },
+        { header: 'Nilai Akhir', key: 'nilaiAkhir', width: 11, align: 'center', bold: true },
+        { header: 'Predikat', key: 'predikat', width: 10, align: 'center', bold: true },
+        { header: 'Ketuntasan', key: 'ketuntasan', width: 14, align: 'center', bold: true },
+      ],
+      rows: data,
+      signature: {
+        rightTitle: 'Guru Mata Pelajaran',
+        rightName: teacherProfile.teacherName || currentUser?.name || 'Guru Pengampu',
+        rightNip: teacherProfile.teacher?.nip || '-',
+      },
+    });
   };
 
   return (
