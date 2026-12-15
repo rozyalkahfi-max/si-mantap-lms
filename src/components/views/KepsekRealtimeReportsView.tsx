@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   FileText,
   Clock,
@@ -7,20 +7,21 @@ import {
   HeartHandshake,
   BookOpen,
   GraduationCap,
-  Users,
   Search,
-  Filter,
   Eye,
   X,
-  MessageSquare,
-  ShieldCheck,
-  Send,
+  Lock,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
+import {
+  formatClockHHMM,
+  getExpiredMissedSchedules,
+  getLocalISODate,
+} from '../../utils/attendanceDeadlineHelper';
 
 interface RealtimeReportItem {
   id: string;
-  sourceType: 'guru_mapel' | 'wali_kelas' | 'guru_bk' | 'pelanggaran';
+  sourceType: 'tidak_ada_data' | 'guru_mapel' | 'wali_kelas' | 'guru_bk' | 'pelanggaran';
   senderName: string;
   senderRoleTitle: string;
   senderCode?: string;
@@ -37,6 +38,7 @@ interface RealtimeReportItem {
 
 export const KepsekRealtimeReportsView: React.FC = () => {
   const {
+    schedules,
     attendanceSessions,
     violations,
     counselingRecords,
@@ -44,8 +46,17 @@ export const KepsekRealtimeReportsView: React.FC = () => {
     classes,
   } = useSchool();
 
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const todayISO = getLocalISODate(now);
+  const currentClockLabel = formatClockHHMM(now);
+
   const [activeTab, setActiveTab] = useState<
-    'all' | 'guru_mapel' | 'wali_kelas' | 'guru_bk' | 'pelanggaran'
+    'all' | 'tidak_ada_data' | 'guru_mapel' | 'wali_kelas' | 'guru_bk' | 'pelanggaran'
   >('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedReport, setSelectedReport] = useState<RealtimeReportItem | null>(null);
@@ -53,6 +64,25 @@ export const KepsekRealtimeReportsView: React.FC = () => {
   // Compile real-time incoming reports strictly from live system records
   const incomingReports = useMemo(() => {
     const list: RealtimeReportItem[] = [];
+
+    // 0. HIGH-PRIORITY LIVE ALERTS: Expired unsubmitted lesson attendance ("TIDAK ADA DATA")
+    const missedToday = getExpiredMissedSchedules(schedules, attendanceSessions, todayISO, now);
+    missedToday.forEach(({ schedule: sch, evaluation: ev }) => {
+      list.push({
+        id: `REP_MISSED_${todayISO}_${sch.id}`,
+        sourceType: 'tidak_ada_data',
+        senderName: sch.teacherName,
+        senderRoleTitle: 'TIDAK ADA DATA · Lewat Jam',
+        senderCode: sch.teacherCode,
+        targetClass: sch.classId,
+        timestamp: `${todayISO} (Batas ${ev.endTime} WIB)`,
+        title: `Absensi Tidak Terinput (TIDAK ADA DATA): ${sch.subjectName} (Kelas ${sch.classId})`,
+        summary: `Sesi ${sch.periodDisplay} (${ev.startTime} - ${ev.endTime} WIB) telah berakhir tanpa input presensi dari ${sch.teacherName}. Data absensi kelas terbaca TIDAK ADA DATA.`,
+        details: `PERINGATAN OTOMATIS SISTEM PRESENSI:\n\n• Kelas / Mapel: Kelas ${sch.classId} — ${sch.subjectName}\n• Guru Pengampu: ${sch.teacherName}${sch.teacherCode ? ` (Kode: ${sch.teacherCode})` : ''}\n• Jadwal Sesi: ${sch.periodDisplay} (${ev.startTime} - ${ev.endTime} WIB)\n• Status Akun Guru: Input presensi terkunci otomatis karena melewati jam pelajaran sesuai jam aplikasi.\n• Status Data Absensi Kelas: TIDAK ADA DATA (Terpantau Kepala Sekolah).`,
+        status: 'Terpantau Kepsek',
+        urgency: 'Prioritas Tinggi',
+      });
+    });
 
     // 1. Reports from Guru Mapel (Presensi & KBM sessions)
     attendanceSessions.forEach((ses) => {
@@ -168,7 +198,7 @@ export const KepsekRealtimeReportsView: React.FC = () => {
     });
 
     return list;
-  }, [attendanceSessions, violations, counselingRecords, attitudes, classes]);
+  }, [schedules, attendanceSessions, violations, counselingRecords, attitudes, classes, todayISO, now]);
 
   const filteredReports = useMemo(() => {
     return incomingReports.filter((rep) => {
@@ -188,6 +218,7 @@ export const KepsekRealtimeReportsView: React.FC = () => {
     });
   }, [incomingReports, activeTab, searchTerm]);
 
+  const countMissed = incomingReports.filter((r) => r.sourceType === 'tidak_ada_data').length;
   const countMapel = incomingReports.filter((r) => r.sourceType === 'guru_mapel').length;
   const countWalas = incomingReports.filter((r) => r.sourceType === 'wali_kelas').length;
   const countBK = incomingReports.filter((r) => r.sourceType === 'guru_bk').length;
@@ -205,30 +236,58 @@ export const KepsekRealtimeReportsView: React.FC = () => {
             </span>
           </div>
           <h2 className="text-xl font-bold tracking-tight text-white mt-1">
-            Laporan Realtime Masuk dari Guru, Walas & Guru BK
+            Laporan Realtime Masuk dari Guru, Walas &amp; Guru BK
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-            Pusat penerimaan laporan langsung dari seluruh tenaga pendidik. Tugas Kepala Sekolah adalah memantau kelancaran KBM, bimbingan khusus walas, dan penanganan kasus konseling BK.
+            Pusat penerimaan laporan langsung dari seluruh tenaga pendidik beserta deteksi otomatis sesi pelajaran yang melewati jam tanpa input presensi (TIDAK ADA DATA).
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs bg-white/10 px-3.5 py-2 rounded-xl border border-white/10 font-mono text-slate-200 shrink-0">
-          <span>Total Laporan: <strong className="text-white font-bold">{incomingReports.length} Laporan</strong></span>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 text-xs bg-white/10 px-3 py-2 rounded-xl border border-white/10 font-mono text-slate-200">
+            <Clock className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Jam: <strong className="text-white">{currentClockLabel} WIB</strong></span>
+          </div>
+          <div className="flex items-center gap-2 text-xs bg-white/10 px-3.5 py-2 rounded-xl border border-white/10 font-mono text-slate-200">
+            <span>Total Laporan: <strong className="text-white font-bold">{incomingReports.length} Laporan</strong></span>
+          </div>
         </div>
       </div>
 
-      {/* 4 Summary Stat Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+      {/* 5 Summary Stat Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div
+          onClick={() => setActiveTab(activeTab === 'tidak_ada_data' ? 'all' : 'tidak_ada_data')}
+          className={`border rounded-xl p-4 shadow-xs cursor-pointer transition-colors ${
+            countMissed > 0
+              ? 'bg-rose-50 border-rose-300 hover:border-rose-500'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold text-rose-800">TIDAK ADA DATA</span>
+            <Lock className="w-4 h-4 text-rose-600" />
+          </div>
+          <p className="text-2xl font-bold font-mono text-rose-900 mt-1">{countMissed}</p>
+          <span className="text-[10px] text-rose-700 font-semibold">Lewat Jam · Tidak Terinput</span>
+        </div>
+
+        <div
+          onClick={() => setActiveTab(activeTab === 'guru_mapel' ? 'all' : 'guru_mapel')}
+          className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs cursor-pointer hover:border-blue-300 transition-colors"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">KBM Guru Mapel</span>
             <BookOpen className="w-4 h-4 text-blue-600" />
           </div>
           <p className="text-2xl font-bold font-mono text-slate-900 mt-1">{countMapel}</p>
-          <span className="text-[10px] text-emerald-600 font-medium">Presensi & Administrasi</span>
+          <span className="text-[10px] text-emerald-600 font-medium">Presensi &amp; Administrasi</span>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+        <div
+          onClick={() => setActiveTab(activeTab === 'wali_kelas' ? 'all' : 'wali_kelas')}
+          className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs cursor-pointer hover:border-indigo-300 transition-colors"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Binaan Wali Kelas</span>
             <GraduationCap className="w-4 h-4 text-indigo-600" />
@@ -237,7 +296,10 @@ export const KepsekRealtimeReportsView: React.FC = () => {
           <span className="text-[10px] text-indigo-600 font-medium">Pembinaan Disiplin &lt;30 Poin</span>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+        <div
+          onClick={() => setActiveTab(activeTab === 'guru_bk' ? 'all' : 'guru_bk')}
+          className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs cursor-pointer hover:border-rose-300 transition-colors"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Kasus Guru BK</span>
             <HeartHandshake className="w-4 h-4 text-rose-600" />
@@ -246,7 +308,10 @@ export const KepsekRealtimeReportsView: React.FC = () => {
           <span className="text-[10px] text-rose-600 font-medium">Konseling Khusus &gt;30 Poin</span>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+        <div
+          onClick={() => setActiveTab(activeTab === 'pelanggaran' ? 'all' : 'pelanggaran')}
+          className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs cursor-pointer hover:border-amber-300 transition-colors"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Laporan Pelanggaran</span>
             <AlertTriangle className="w-4 h-4 text-amber-600" />
@@ -269,6 +334,18 @@ export const KepsekRealtimeReportsView: React.FC = () => {
             }`}
           >
             Semua Laporan ({incomingReports.length})
+          </button>
+
+          <button
+            onClick={() => setActiveTab('tidak_ada_data')}
+            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'tidak_ada_data'
+                ? 'bg-rose-700 text-white shadow-2xs'
+                : 'bg-rose-100 text-rose-900 hover:bg-rose-200 border border-rose-200'
+            }`}
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>TIDAK ADA DATA ({countMissed})</span>
           </button>
 
           <button
@@ -343,30 +420,43 @@ export const KepsekRealtimeReportsView: React.FC = () => {
           </div>
         ) : (
           filteredReports.map((item) => {
+            const isMissedAlert = item.sourceType === 'tidak_ada_data';
             let badgeBg = 'bg-blue-50 text-blue-800 border-blue-200';
-            if (item.sourceType === 'wali_kelas') badgeBg = 'bg-indigo-50 text-indigo-800 border-indigo-200';
-            if (item.sourceType === 'guru_bk') badgeBg = 'bg-rose-50 text-rose-800 border-rose-200 font-bold';
-            if (item.sourceType === 'pelanggaran') badgeBg = 'bg-amber-50 text-amber-800 border-amber-200';
+            if (isMissedAlert) badgeBg = 'bg-rose-100 text-rose-900 border-rose-300 font-bold';
+            else if (item.sourceType === 'wali_kelas') badgeBg = 'bg-indigo-50 text-indigo-800 border-indigo-200';
+            else if (item.sourceType === 'guru_bk') badgeBg = 'bg-rose-50 text-rose-800 border-rose-200 font-bold';
+            else if (item.sourceType === 'pelanggaran') badgeBg = 'bg-amber-50 text-amber-800 border-amber-200';
 
             return (
               <div
                 key={item.id}
-                className="p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
+                className={`p-4 rounded-xl border hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs ${
+                  isMissedAlert
+                    ? 'border-rose-300 bg-rose-50/40 hover:border-rose-500'
+                    : 'border-slate-200 bg-white hover:border-blue-400'
+                }`}
               >
                 <div className="space-y-1.5 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${badgeBg}`}>
-                      {item.senderRoleTitle}
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border ${badgeBg}`}>
+                      {isMissedAlert && <Lock className="w-3 h-3 text-rose-700" />}
+                      <span>{item.senderRoleTitle}</span>
                     </span>
                     {item.targetClass && (
                       <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-bold">
                         Kelas {item.targetClass}
                       </span>
                     )}
-                    {item.urgency === 'Prioritas Tinggi' && (
-                      <span className="px-1.5 py-0.2 rounded bg-rose-600 text-white font-bold text-[9px] uppercase tracking-wider">
-                        Prioritas BK
+                    {isMissedAlert ? (
+                      <span className="px-1.5 py-0.2 rounded bg-rose-700 text-white font-bold text-[9px] uppercase tracking-wider">
+                        TIDAK ADA DATA
                       </span>
+                    ) : (
+                      item.urgency === 'Prioritas Tinggi' && (
+                        <span className="px-1.5 py-0.2 rounded bg-rose-600 text-white font-bold text-[9px] uppercase tracking-wider">
+                          Prioritas BK
+                        </span>
+                      )
                     )}
                     <span className="text-[11px] text-slate-400 font-mono flex items-center gap-1 ml-auto sm:ml-0">
                       <Clock className="w-3 h-3 text-slate-400" />
@@ -374,15 +464,18 @@ export const KepsekRealtimeReportsView: React.FC = () => {
                     </span>
                   </div>
 
-                  <h4 className="font-bold text-slate-900 text-sm">{item.title}</h4>
+                  <h4 className={`font-bold text-sm ${isMissedAlert ? 'text-rose-950' : 'text-slate-900'}`}>
+                    {item.title}
+                  </h4>
 
-                  <p className="text-slate-600 leading-relaxed text-xs">
+                  <p className={`leading-relaxed text-xs ${isMissedAlert ? 'text-rose-900' : 'text-slate-600'}`}>
                     {item.summary}
                   </p>
 
                   <div className="flex items-center gap-3 text-[11px] text-slate-500 pt-0.5">
                     <span>
-                      Pelapor: <strong className="text-slate-700">{item.senderName}</strong>
+                      {isMissedAlert ? 'Guru Pengampu:' : 'Pelapor:'}{' '}
+                      <strong className="text-slate-700">{item.senderName}</strong>
                     </span>
                     {item.targetStudent && (
                       <>
@@ -396,10 +489,17 @@ export const KepsekRealtimeReportsView: React.FC = () => {
                 </div>
 
                 <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-100">
-                  <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Terpantau Kepsek</span>
-                  </span>
+                  {isMissedAlert ? (
+                    <span className="flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1 rounded-lg">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-700" />
+                      <span>Terpantau Kepsek</span>
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Terpantau Kepsek</span>
+                    </span>
+                  )}
 
                   <button
                     onClick={() => setSelectedReport(item)}
@@ -421,12 +521,24 @@ export const KepsekRealtimeReportsView: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full p-6 text-xs animate-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
-                  <FileText className="w-4 h-4" />
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                    selectedReport.sourceType === 'tidak_ada_data'
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-blue-50 text-blue-700'
+                  }`}
+                >
+                  {selectedReport.sourceType === 'tidak_ada_data' ? (
+                    <Lock className="w-4 h-4" />
+                  ) : (
+                    <FileText className="w-4 h-4" />
+                  )}
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Detail Laporan Realtime
+                    {selectedReport.sourceType === 'tidak_ada_data'
+                      ? 'Detail Pemantauan Absensi (TIDAK ADA DATA)'
+                      : 'Detail Laporan Realtime'}
                   </h3>
                   <p className="text-[10px] text-slate-400 font-mono">{selectedReport.timestamp}</p>
                 </div>
@@ -449,9 +561,17 @@ export const KepsekRealtimeReportsView: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
                 <div>
-                  <span className="text-[10px] text-slate-500 block">Guru Pelapor</span>
+                  <span className="text-[10px] text-slate-500 block">
+                    {selectedReport.sourceType === 'tidak_ada_data' ? 'Guru Pengampu' : 'Guru Pelapor'}
+                  </span>
                   <p className="font-semibold text-slate-800">{selectedReport.senderName}</p>
-                  <p className="text-[10px] text-blue-700 font-medium">{selectedReport.senderRoleTitle}</p>
+                  <p
+                    className={`text-[10px] font-medium ${
+                      selectedReport.sourceType === 'tidak_ada_data' ? 'text-rose-700 font-bold' : 'text-blue-700'
+                    }`}
+                  >
+                    {selectedReport.senderRoleTitle}
+                  </p>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-500 block">Target / Kelas</span>
@@ -473,14 +593,25 @@ export const KepsekRealtimeReportsView: React.FC = () => {
                 </p>
               </div>
 
-              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span className="font-semibold text-emerald-900">
-                    Status: Laporan Telah Diterima & Terpantau Kepala Sekolah
-                  </span>
+              {selectedReport.sourceType === 'tidak_ada_data' ? (
+                <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span className="font-bold text-rose-900">
+                      Status: Lewat Jam Pelajaran · Terbaca TIDAK ADA DATA &amp; Terpantau Kepala Sekolah
+                    </span>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="font-semibold text-emerald-900">
+                      Status: Laporan Telah Diterima &amp; Terpantau Kepala Sekolah
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end pt-4 border-t border-slate-100 mt-4">
@@ -498,3 +629,4 @@ export const KepsekRealtimeReportsView: React.FC = () => {
     </div>
   );
 };
+

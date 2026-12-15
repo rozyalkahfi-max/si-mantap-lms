@@ -1,8 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Clock,
   CheckCircle2,
-  AlertCircle,
+  AlertTriangle,
   Bell,
   Search,
   LayoutGrid,
@@ -11,17 +11,22 @@ import {
   Send,
   Layers,
   ChevronRight,
+  Lock,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
-import { ScheduleItem } from '../../types';
 import { getTeacherSchedules, normalizePersonName } from '../../utils/teacherScheduleHelper';
-
-const parseTimeToMin = (t?: string) => {
-  if (!t || !t.includes(':')) return -1;
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-};
+import {
+  ConsolidatedScheduleItem,
+  consolidateScheduleItems,
+  findAttendanceForConsolidated,
+} from '../../utils/scheduleConsolidator';
+import {
+  evaluateAttendanceWindow,
+  formatClockHHMM,
+  getIndonesianDayFromDate,
+  getLocalISODate,
+} from '../../utils/attendanceDeadlineHelper';
 
 const extractGradeFromClassId = (
   classId: string,
@@ -43,25 +48,27 @@ export const MonitoringView: React.FC = () => {
   const { activeRole, currentUser } = useAuth();
   const isGuru = activeRole === 'guru_mapel';
 
-  const [now] = useState(() => new Date());
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-    now.getDate()
-  ).padStart(2, '0')}`;
-  const todayDayName = useMemo(() => {
-    const idDays = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const name = idDays[now.getDay()];
-    return name === 'Minggu' ? 'Senin' : name;
-  }, [now]);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const today = getLocalISODate(now);
+  const currentClockLabel = formatClockHHMM(now);
+  const actualTodayDayName = getIndonesianDayFromDate(now);
+  const defaultDay = actualTodayDayName === 'Minggu' ? 'Senin' : actualTodayDayName;
 
   const [gradeFilter, setGradeFilter] = useState<'ALL' | '7' | '8' | '9'>('ALL');
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<'classes' | 'sessions'>(isGuru ? 'sessions' : 'classes');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [selectedDay, setSelectedDay] = useState<string>(todayDayName);
+  const [selectedDay, setSelectedDay] = useState<string>(defaultDay);
   const [notifiedSessions, setNotifiedSessions] = useState<Record<string, string>>({});
   const [notificationToast, setNotificationToast] = useState<string | null>(null);
+
+  const isViewingToday = selectedDay === actualTodayDayName;
 
   // Scope base schedules strictly by role (Guru Mapel sees only their own schedules)
   const scopedSchedules = useMemo(() => {
@@ -116,58 +123,54 @@ export const MonitoringView: React.FC = () => {
   }, [allClassRooms, gradeFilter]);
 
   const todaysSchedules = useMemo(() => {
-    return scopedSchedules
-      .filter((s) => {
-        if (s.day !== selectedDay) return false;
-        if (!isGuru && gradeFilter !== 'ALL') {
-          const g = extractGradeFromClassId(s.classId);
-          if (g !== gradeFilter) return false;
-        }
-        if (!isGuru && selectedClassFilter !== 'ALL') {
-          if (s.classId.toUpperCase() !== selectedClassFilter.toUpperCase()) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const clsCmp = a.classId.localeCompare(b.classId, undefined, { numeric: true });
-        if (clsCmp !== 0) return clsCmp;
-        return a.period - b.period;
-      });
+    const dayRaw = scopedSchedules.filter((s) => {
+      if (s.day !== selectedDay) return false;
+      if (!isGuru && gradeFilter !== 'ALL') {
+        const g = extractGradeFromClassId(s.classId);
+        if (g !== gradeFilter) return false;
+      }
+      if (!isGuru && selectedClassFilter !== 'ALL') {
+        if (s.classId.toUpperCase() !== selectedClassFilter.toUpperCase()) return false;
+      }
+      return true;
+    });
+
+    return consolidateScheduleItems(dayRaw).sort((a, b) => {
+      const clsCmp = a.classId.localeCompare(b.classId, undefined, { numeric: true });
+      if (clsCmp !== 0) return clsCmp;
+      return a.period - b.period;
+    });
   }, [scopedSchedules, selectedDay, isGuru, gradeFilter, selectedClassFilter]);
 
   const visibleRows = useMemo(() => {
     return todaysSchedules.map((sch) => {
-      const ses = attendanceSessions.find(
-        (s) =>
-          s.date === today &&
-          (s.scheduleId === sch.id ||
-            (s.classId.toUpperCase() === sch.classId.toUpperCase() &&
-              s.subjectCode === sch.subjectCode &&
-              s.period === sch.period))
-      );
-      const isCompleted = !!ses;
-      const startM = parseTimeToMin(sch.startTime);
-      const endM = parseTimeToMin(sch.endTime);
-      const isOngoing =
-        !isCompleted &&
-        selectedDay === todayDayName &&
-        startM >= 0 &&
-        endM >= 0 &&
-        nowMinutes >= startM &&
-        nowMinutes <= endM;
+      const ses = isViewingToday
+        ? findAttendanceForConsolidated(attendanceSessions, sch, today)
+        : undefined;
+      const isCompleted = Boolean(ses);
 
-      let statusType: 'completed' | 'ongoing' | 'late' = 'late';
-      if (isCompleted) statusType = 'completed';
-      else if (isOngoing) statusType = 'ongoing';
+      // Only evaluate deadline expiration against live clock when viewing today's actual weekday
+      const evaluation = evaluateAttendanceWindow(
+        sch,
+        isViewingToday ? today : '9999-12-31',
+        isCompleted,
+        now
+      );
+
+      let statusType: 'completed' | 'ongoing' | 'missed' | 'upcoming' = 'upcoming';
+      if (evaluation.status === 'submitted') statusType = 'completed';
+      else if (evaluation.status === 'ongoing') statusType = 'ongoing';
+      else if (evaluation.status === 'expired_missed') statusType = 'missed';
 
       return {
         schedule: sch,
         session: ses,
+        evaluation,
         statusType,
         isCompleted,
       };
     });
-  }, [todaysSchedules, attendanceSessions, today, selectedDay, todayDayName, nowMinutes]);
+  }, [todaysSchedules, attendanceSessions, today, isViewingToday, now]);
 
   const filteredRows = useMemo(() => {
     return visibleRows.filter((r) => {
@@ -199,16 +202,18 @@ export const MonitoringView: React.FC = () => {
         const total = rows.length;
         const completed = rows.filter((r) => r.statusType === 'completed').length;
         const ongoing = rows.filter((r) => r.statusType === 'ongoing');
-        const late = rows.filter((r) => r.statusType === 'late');
+        const missed = rows.filter((r) => r.statusType === 'missed');
+        const upcoming = rows.filter((r) => r.statusType === 'upcoming');
 
-        // Pick primary focus session: ongoing first, then earliest late, then latest completed
-        const focusRow = ongoing[0] || late[0] || rows[rows.length - 1] || null;
+        // Pick primary focus session: missed (TIDAK ADA DATA) first, then ongoing, then upcoming, then latest completed
+        const focusRow = missed[0] || ongoing[0] || upcoming[0] || rows[rows.length - 1] || null;
 
-        let classStatus: 'completed' | 'ongoing' | 'late' | 'empty' = 'empty';
+        let classStatus: 'completed' | 'ongoing' | 'missed' | 'upcoming' | 'empty' = 'empty';
         if (total === 0) classStatus = 'empty';
+        else if (missed.length > 0) classStatus = 'missed';
         else if (ongoing.length > 0) classStatus = 'ongoing';
-        else if (late.length > 0) classStatus = 'late';
-        else classStatus = 'completed';
+        else if (completed === total) classStatus = 'completed';
+        else classStatus = 'upcoming';
 
         return {
           ...cls,
@@ -216,7 +221,8 @@ export const MonitoringView: React.FC = () => {
           total,
           completed,
           ongoingCount: ongoing.length,
-          lateCount: late.length,
+          missedCount: missed.length,
+          upcomingCount: upcoming.length,
           focusRow,
           classStatus,
         };
@@ -240,7 +246,7 @@ export const MonitoringView: React.FC = () => {
   }, [gradeFilteredClasses, selectedClassFilter, visibleRows, filterStatus, searchTerm]);
 
   // Integrated Principal -> Subject Teacher warning dispatch (reaches teacher account + Chrome mobile notification)
-  const handleSendReminder = (schedule: ScheduleItem) => {
+  const handleSendReminder = (schedule: ConsolidatedScheduleItem, isMissed?: boolean) => {
     const normTarget = normalizePersonName(schedule.teacherName || '');
     const matchedTeacher =
       teachers.find(
@@ -262,9 +268,17 @@ export const MonitoringView: React.FC = () => {
     const sentAt = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     setNotifiedSessions((prev) => ({ ...prev, [key]: sentAt }));
 
+    const title = isMissed
+      ? `Teguran Kepala Sekolah (TIDAK ADA DATA): Kelas ${schedule.classId} (${schedule.periodDisplay})`
+      : `Peringatan Kepala Sekolah: Kelas ${schedule.classId} (${schedule.periodDisplay})`;
+
+    const message = isMissed
+      ? `Yth. ${resolvedName}, sesi mapel ${schedule.subjectName} di Kelas ${schedule.classId} (${schedule.periodDisplay}, ${schedule.startTime}-${schedule.endTime} WIB) telah melewati jam pelajaran tanpa input presensi dan terbaca TIDAK ADA DATA pada pemantauan Kepala Sekolah & Absensi Kelas.`
+      : `Yth. ${resolvedName}, mohon segera masuk ke Kelas ${schedule.classId} dan melengkapi presensi serta jurnal KBM mapel ${schedule.subjectName} (${schedule.startTime}-${schedule.endTime} WIB) sebelum batas jam pelajaran berakhir.`;
+
     addNotification({
-      title: `Peringatan Kepala Sekolah: Kelas ${schedule.classId} (Jam Ke-${schedule.period})`,
-      message: `Yth. ${resolvedName}, mohon segera masuk ke Kelas ${schedule.classId} dan melengkapi presensi serta jurnal KBM mapel ${schedule.subjectName} (${schedule.startTime}-${schedule.endTime}).`,
+      title,
+      message,
       type: 'warning',
       targetRoles: ['guru_mapel', 'wali_kelas', 'guru_bk'],
       targetClassId: schedule.classId,
@@ -285,7 +299,8 @@ export const MonitoringView: React.FC = () => {
   // Counters strictly computed from visibleRows
   const completedCount = visibleRows.filter((r) => r.statusType === 'completed').length;
   const ongoingCount = visibleRows.filter((r) => r.statusType === 'ongoing').length;
-  const lateCount = visibleRows.filter((r) => r.statusType === 'late').length;
+  const missedCount = visibleRows.filter((r) => r.statusType === 'missed').length;
+  const upcomingCount = visibleRows.filter((r) => r.statusType === 'upcoming').length;
 
   return (
     <div className="space-y-4">
@@ -299,14 +314,18 @@ export const MonitoringView: React.FC = () => {
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {isGuru
-              ? 'Menampilkan status pengisian presensi dan jurnal sesi pembelajaran Anda'
-              : 'Pantau seluruh kelas atau filter khusus Kelas 7, 8, dan 9 serta kirim peringatan langsung ke HP guru mapel.'}
+              ? 'Menampilkan status pengisian presensi dan sesi yang melewati jam pelajaran (TIDAK ADA DATA)'
+              : 'Pantau seluruh kelas secara real-time, deteksi otomatis sesi lewat jam tanpa input (TIDAK ADA DATA), dan kirim peringatan langsung ke HP guru mapel.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
           <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700">
             Tanggal: <strong className="text-slate-900">{today}</strong>
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-blue-600" />
+            <span>Jam Aplikasi: <strong>{currentClockLabel} WIB</strong></span>
           </span>
         </div>
       </div>
@@ -322,6 +341,32 @@ export const MonitoringView: React.FC = () => {
             className="text-emerald-700 font-bold hover:text-emerald-950 text-xs px-2 cursor-pointer shrink-0"
           >
             ✕
+          </button>
+        </div>
+      )}
+
+      {/* Principal / Admin Alert Banner for Expired Unsubmitted Attendance (TIDAK ADA DATA) */}
+      {isViewingToday && missedCount > 0 && (
+        <div className="p-3.5 bg-rose-50 border border-rose-300 text-rose-900 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-rose-950">
+                Terdeteksi {missedCount} Sesi Lewat Jam Pelajaran — Status: TIDAK ADA DATA
+              </p>
+              <p className="text-[11px] text-rose-800 mt-0.5">
+                {isGuru
+                  ? 'Sesi yang melewati jam pelajaran sudah terkunci otomatis dan terbaca TIDAK ADA DATA di absensi kelas serta terpantau oleh Kepala Sekolah.'
+                  : 'Input presensi pada akun guru pengampu sudah dikunci otomatis karena melewati jam pelajaran. Data absensi kelas terbaca TIDAK ADA DATA.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterStatus(filterStatus === 'missed' ? 'ALL' : 'missed')}
+            className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+          >
+            {filterStatus === 'missed' ? 'Tampilkan Semua' : `Filter ${missedCount} TIDAK ADA DATA`}
           </button>
         </div>
       )}
@@ -420,12 +465,13 @@ export const MonitoringView: React.FC = () => {
           {/* Day Selector */}
           <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100">
             {['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'].map((day) => {
-              const count = scopedSchedules.filter((s) => {
+              const dayRaw = scopedSchedules.filter((s) => {
                 if (s.day !== day) return false;
                 if (gradeFilter !== 'ALL' && extractGradeFromClassId(s.classId) !== gradeFilter)
                   return false;
                 return true;
-              }).length;
+              });
+              const count = consolidateScheduleItems(dayRaw).length;
               return (
                 <button
                   key={day}
@@ -437,7 +483,8 @@ export const MonitoringView: React.FC = () => {
                       : 'bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {day} <span className="font-mono opacity-80">({count})</span>
+                  {day} {day === actualTodayDayName ? '• Hari Ini' : ''}{' '}
+                  <span className="font-mono opacity-80">({count})</span>
                 </button>
               );
             })}
@@ -449,7 +496,9 @@ export const MonitoringView: React.FC = () => {
       {isGuru && (
         <div className="flex flex-wrap items-center gap-1.5">
           {['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'].map((day) => {
-            const count = scopedSchedules.filter((s) => s.day === day).length;
+            const count = consolidateScheduleItems(
+              scopedSchedules.filter((s) => s.day === day)
+            ).length;
             return (
               <button
                 key={day}
@@ -468,8 +517,8 @@ export const MonitoringView: React.FC = () => {
         </div>
       )}
 
-      {/* Status Counters Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* 4-State Status Counters Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div
           onClick={() => setFilterStatus(filterStatus === 'completed' ? 'ALL' : 'completed')}
           className={`p-4 rounded-xl border transition-colors cursor-pointer ${
@@ -479,7 +528,7 @@ export const MonitoringView: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-800">Sudah Absensi / Selesai</span>
+            <span className="text-xs font-bold text-emerald-800">Sudah Absensi</span>
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
           </div>
           <p className="text-2xl font-bold font-mono text-emerald-900 mt-1 tabular-nums">
@@ -503,26 +552,51 @@ export const MonitoringView: React.FC = () => {
           <p className="text-2xl font-bold font-mono text-amber-900 mt-1 tabular-nums">
             {ongoingCount} Sesi
           </p>
-          <span className="text-[11px] text-amber-600">KBM aktif sesuai jam sekarang</span>
+          <span className="text-[11px] text-amber-600">KBM aktif sesuai jam aplikasi</span>
         </div>
 
         <div
-          onClick={() => setFilterStatus(filterStatus === 'late' ? 'ALL' : 'late')}
+          onClick={() => setFilterStatus(filterStatus === 'missed' ? 'ALL' : 'missed')}
           className={`p-4 rounded-xl border transition-colors cursor-pointer ${
-            filterStatus === 'late'
-              ? 'bg-rose-50 border-rose-500 shadow-xs'
+            filterStatus === 'missed'
+              ? 'bg-rose-100 border-rose-600 shadow-xs'
+              : missedCount > 0
+              ? 'bg-rose-50/70 border-rose-300 hover:border-rose-500'
               : 'bg-white border-slate-200 hover:border-rose-300'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-800">Belum Absensi</span>
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+            <span className="text-xs font-extrabold text-rose-900 flex items-center gap-1">
+              <Lock className="w-3 h-3 text-rose-600" />
+              <span>TIDAK ADA DATA</span>
+            </span>
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
           </div>
           <p className="text-2xl font-bold font-mono text-rose-900 mt-1 tabular-nums">
-            {lateCount} Sesi
+            {missedCount} Sesi
           </p>
-          <span className="text-[11px] text-rose-600">
-            {isGuru ? 'Menunggu pengisian presensi Anda' : 'Klik Kirim Peringatan ke HP guru mapel'}
+          <span className="text-[11px] text-rose-700 font-medium">
+            Lewat jam pelajaran · Tidak terinput
+          </span>
+        </div>
+
+        <div
+          onClick={() => setFilterStatus(filterStatus === 'upcoming' ? 'ALL' : 'upcoming')}
+          className={`p-4 rounded-xl border transition-colors cursor-pointer ${
+            filterStatus === 'upcoming'
+              ? 'bg-slate-100 border-slate-500 shadow-xs'
+              : 'bg-white border-slate-200 hover:border-slate-400'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-700">Menunggu Jadwal</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+          </div>
+          <p className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+            {upcomingCount} Sesi
+          </p>
+          <span className="text-[11px] text-slate-500">
+            {isViewingToday ? 'Belum memasuki jam pelajaran' : `Jadwal hari ${selectedDay}`}
           </span>
         </div>
       </div>
@@ -576,13 +650,23 @@ export const MonitoringView: React.FC = () => {
               return (
                 <div
                   key={cls.classId}
-                  className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs flex flex-col justify-between gap-3 hover:border-slate-300 transition-colors"
+                  className={`bg-white border rounded-xl p-4 shadow-2xs flex flex-col justify-between gap-3 transition-colors ${
+                    cls.classStatus === 'missed'
+                      ? 'border-rose-300 hover:border-rose-400'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
                 >
                   <div className="space-y-3">
                     {/* Top Row: Class ID & Status */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-slate-900 text-white font-mono font-bold text-sm flex items-center justify-center shrink-0">
+                        <div
+                          className={`w-10 h-10 rounded-xl font-mono font-bold text-sm flex items-center justify-center shrink-0 ${
+                            cls.classStatus === 'missed'
+                              ? 'bg-rose-700 text-white'
+                              : 'bg-slate-900 text-white'
+                          }`}
+                        >
                           {cls.classId}
                         </div>
                         <div className="min-w-0">
@@ -609,10 +693,16 @@ export const MonitoringView: React.FC = () => {
                           Berlangsung
                         </span>
                       )}
-                      {cls.classStatus === 'late' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-800 font-semibold text-[10px] shrink-0">
-                          <AlertCircle className="w-3 h-3 text-rose-600" />
-                          Belum Absen
+                      {cls.classStatus === 'missed' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-300 bg-rose-100 text-rose-900 font-bold text-[10px] shrink-0">
+                          <Lock className="w-3 h-3 text-rose-700" />
+                          TIDAK ADA DATA ({cls.missedCount})
+                        </span>
+                      )}
+                      {cls.classStatus === 'upcoming' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 font-semibold text-[10px] shrink-0">
+                          <Clock className="w-3 h-3 text-slate-500" />
+                          Menunggu
                         </span>
                       )}
                       {cls.classStatus === 'empty' && (
@@ -635,8 +725,8 @@ export const MonitoringView: React.FC = () => {
                           className={`h-full rounded-full transition-all ${
                             pct === 100 && cls.total > 0
                               ? 'bg-emerald-500'
-                              : cls.lateCount > 0
-                              ? 'bg-rose-500'
+                              : cls.missedCount > 0
+                              ? 'bg-rose-600'
                               : 'bg-blue-600'
                           }`}
                           style={{ width: `${pct}%` }}
@@ -644,7 +734,7 @@ export const MonitoringView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Highlighted Active / Pending Teacher Session */}
+                    {/* Highlighted Active / Missed / Pending Teacher Session */}
                     {focus ? (
                       <div
                         className={`p-3 rounded-xl border text-xs space-y-1 ${
@@ -652,7 +742,9 @@ export const MonitoringView: React.FC = () => {
                             ? 'bg-emerald-50/50 border-emerald-200/80'
                             : focus.statusType === 'ongoing'
                             ? 'bg-amber-50/60 border-amber-200'
-                            : 'bg-rose-50/60 border-rose-200'
+                            : focus.statusType === 'missed'
+                            ? 'bg-rose-50 border-rose-300'
+                            : 'bg-slate-50 border-slate-200'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -660,12 +752,17 @@ export const MonitoringView: React.FC = () => {
                             {focus.schedule.subjectName}
                           </span>
                           <span className="font-mono text-[10px] font-semibold text-slate-600 shrink-0">
-                            Jam {focus.schedule.period} · {focus.schedule.startTime}-{focus.schedule.endTime}
+                            {focus.schedule.periodDisplay} · {focus.evaluation.startTime}-{focus.evaluation.endTime}
                           </span>
                         </div>
                         <p className="text-slate-700 font-medium truncate">
                           Guru: {focus.schedule.teacherName}
                         </p>
+                        {focus.statusType === 'missed' && (
+                          <p className="text-[10px] font-bold text-rose-700">
+                            Lewat jam pelajaran ({focus.evaluation.endTime} WIB) · TIDAK ADA DATA
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <div className="p-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-[11px] text-slate-400 flex items-center gap-1.5">
@@ -689,10 +786,10 @@ export const MonitoringView: React.FC = () => {
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
 
-                    {focus && !focus.isCompleted && (
+                    {focus && !focus.isCompleted && (focus.statusType === 'missed' || focus.statusType === 'ongoing') && (
                       <button
                         type="button"
-                        onClick={() => handleSendReminder(focus.schedule)}
+                        onClick={() => handleSendReminder(focus.schedule, focus.statusType === 'missed')}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                           sentAt
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
@@ -722,26 +819,30 @@ export const MonitoringView: React.FC = () => {
                 Tidak ada sesi pembelajaran untuk filter saat ini.
               </div>
             ) : (
-              filteredRows.map(({ schedule, statusType, isCompleted }) => {
+              filteredRows.map(({ schedule, evaluation, statusType, isCompleted }) => {
                 const reminderKey = `${schedule.id}_${schedule.classId}`;
                 const sentAt = notifiedSessions[reminderKey];
                 return (
                   <div
                     key={schedule.id}
-                    className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs shadow-2xs"
+                    className={`border rounded-xl p-3.5 space-y-2 text-xs shadow-2xs ${
+                      statusType === 'missed'
+                        ? 'bg-rose-50/40 border-rose-300'
+                        : 'bg-white border-slate-200'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-blue-700">
                         Kelas {schedule.classId} · {schedule.subjectName}
                       </span>
                       <span className="font-mono text-[11px] text-slate-500">
-                        Jam {schedule.period}
+                        {schedule.periodDisplay}
                       </span>
                     </div>
                     <div className="text-slate-700">
                       <span className="font-medium">{schedule.teacherName}</span>
                       <span className="text-slate-400 font-mono text-[10px] ml-1.5">
-                        ({schedule.startTime} - {schedule.endTime})
+                        ({evaluation.startTime} - {evaluation.endTime})
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
@@ -757,17 +858,23 @@ export const MonitoringView: React.FC = () => {
                           <span>Sedang Berlangsung</span>
                         </span>
                       )}
-                      {statusType === 'late' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-800 font-semibold text-[11px]">
-                          <AlertCircle className="w-3 h-3 text-rose-600" />
-                          <span>Belum Absensi</span>
+                      {statusType === 'missed' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-300 bg-rose-100 text-rose-900 font-bold text-[11px]">
+                          <Lock className="w-3 h-3 text-rose-700" />
+                          <span>TIDAK ADA DATA (Lewat {evaluation.endTime})</span>
+                        </span>
+                      )}
+                      {statusType === 'upcoming' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 font-semibold text-[11px]">
+                          <Clock className="w-3 h-3 text-slate-500" />
+                          <span>Menunggu Jadwal</span>
                         </span>
                       )}
 
-                      {!isGuru && !isCompleted && (
+                      {!isGuru && !isCompleted && (statusType === 'missed' || statusType === 'ongoing') && (
                         <button
                           type="button"
-                          onClick={() => handleSendReminder(schedule)}
+                          onClick={() => handleSendReminder(schedule, statusType === 'missed')}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                             sentAt
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -808,12 +915,15 @@ export const MonitoringView: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map(({ schedule, statusType, isCompleted }) => {
+                  filteredRows.map(({ schedule, evaluation, statusType, isCompleted }) => {
                     const reminderKey = `${schedule.id}_${schedule.classId}`;
                     const sentAt = notifiedSessions[reminderKey];
 
                     return (
-                      <tr key={schedule.id} className="hover:bg-slate-50">
+                      <tr
+                        key={schedule.id}
+                        className={statusType === 'missed' ? 'bg-rose-50/40 hover:bg-rose-50/75' : 'hover:bg-slate-50'}
+                      >
                         <td className="py-2.5 px-3 font-bold text-blue-700">{schedule.classId}</td>
                         <td className="py-2.5 px-4 font-semibold text-slate-900">
                           {schedule.subjectName}
@@ -827,10 +937,10 @@ export const MonitoringView: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-2.5 px-3 font-mono font-medium text-slate-600">
-                          Jam {schedule.period}
+                          {schedule.periodDisplay}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-500 tabular-nums">
-                          {schedule.startTime} - {schedule.endTime}
+                          {evaluation.startTime} - {evaluation.endTime}
                         </td>
 
                         <td className="py-2.5 px-4 text-center">
@@ -846,10 +956,16 @@ export const MonitoringView: React.FC = () => {
                               <span>Sedang Berlangsung</span>
                             </span>
                           )}
-                          {statusType === 'late' && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-800 font-semibold text-[11px]">
-                              <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Belum Absensi</span>
+                          {statusType === 'missed' && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-rose-300 bg-rose-100 text-rose-900 font-bold text-[11px]">
+                              <Lock className="w-3.5 h-3.5 text-rose-700" />
+                              <span>TIDAK ADA DATA</span>
+                            </span>
+                          )}
+                          {statusType === 'upcoming' && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 font-semibold text-[11px]">
+                              <Clock className="w-3.5 h-3.5 text-slate-500" />
+                              <span>Menunggu Jadwal</span>
                             </span>
                           )}
                         </td>
@@ -859,17 +975,23 @@ export const MonitoringView: React.FC = () => {
                             <span className="text-emerald-700 font-semibold text-[11px]">
                               ✓ Jurnal Terisi
                             </span>
+                          ) : statusType === 'missed' ? (
+                            <span className="text-rose-700 font-bold text-[11px]">
+                              TIDAK ADA DATA
+                            </span>
                           ) : (
-                            <span className="text-slate-400 text-[11px]">Belum Submit</span>
+                            <span className="text-slate-400 text-[11px]">
+                              {statusType === 'ongoing' ? 'Menunggu Submit' : 'Belum Mulai'}
+                            </span>
                           )}
                         </td>
 
                         {!isGuru && (
                           <td className="py-2.5 px-4 text-right">
-                            {!isCompleted ? (
+                            {!isCompleted && (statusType === 'missed' || statusType === 'ongoing') ? (
                               <button
                                 type="button"
-                                onClick={() => handleSendReminder(schedule)}
+                                onClick={() => handleSendReminder(schedule, statusType === 'missed')}
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                                   sentAt
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
@@ -896,3 +1018,4 @@ export const MonitoringView: React.FC = () => {
     </div>
   );
 };
+

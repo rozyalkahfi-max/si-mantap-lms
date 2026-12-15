@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Users,
   GraduationCap,
@@ -8,19 +8,21 @@ import {
   CheckCircle2,
   Clock,
   AlertCircle,
+  AlertTriangle,
   HeartHandshake,
   TrendingUp,
   Activity,
+  Lock,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { StatCard } from '../common/StatCard';
 import { InteractiveBarChart, DonutChart } from '../common/InteractiveCharts';
-
-const parseTimeToMin = (t?: string) => {
-  if (!t || !t.includes(':')) return -1;
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-};
+import {
+  evaluateDailySchedules,
+  formatClockHHMM,
+  getIndonesianDayFromDate,
+  getLocalISODate,
+} from '../../utils/attendanceDeadlineHelper';
 
 export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
@@ -35,14 +37,15 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
     settings,
   } = useSchool();
 
-  const [now] = useState(() => new Date());
-  const today = now.toISOString().split('T')[0];
-  const todayDayName = useMemo(() => {
-    const idDays = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const name = idDays[now.getDay()];
-    return name === 'Minggu' ? 'Senin' : name;
-  }, [now]);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const today = getLocalISODate(now);
+  const currentClockLabel = formatClockHHMM(now);
+  const todayDayName = getIndonesianDayFromDate(now);
 
   // Metrics computation
   const totalStudents = students.length;
@@ -71,11 +74,44 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
   const studentAttendanceRate =
     totalAbsenEntries > 0 ? Math.round((totalHadir / totalAbsenEntries) * 100) : 0;
 
-  // Teacher attendance rate based on today's scheduled sessions vs submitted sessions
-  const todaysAllSchedules = schedules.filter((s) => s.day === todayDayName);
-  const scheduledCountToday = todaysAllSchedules.length;
+  // Evaluate today's consolidated teaching sessions against live app clock & school bell schedule
+  const todayEvaluations = useMemo(
+    () => evaluateDailySchedules(schedules, attendanceSessions, today, now),
+    [schedules, attendanceSessions, today, now]
+  );
+
+  const scheduledCountToday = todayEvaluations.length;
+  const completedTodayCount = todayEvaluations.filter(
+    (e) => e.evaluation.status === 'submitted'
+  ).length;
+  const missedSessionsToday = useMemo(
+    () => todayEvaluations.filter((e) => e.evaluation.isExpiredMissed),
+    [todayEvaluations]
+  );
+
   const teacherAttendanceRate =
-    scheduledCountToday > 0 ? Math.min(100, Math.round((todaysSessions.length / scheduledCountToday) * 100)) : 0;
+    scheduledCountToday > 0
+      ? Math.min(100, Math.round((completedTodayCount / scheduledCountToday) * 100))
+      : 0;
+
+  // Prioritize expired_missed -> ongoing -> upcoming -> submitted for executive visibility
+  const prioritizedEvaluations = useMemo(() => {
+    const rank: Record<string, number> = {
+      expired_missed: 0,
+      ongoing: 1,
+      upcoming: 2,
+      submitted: 3,
+    };
+    return [...todayEvaluations]
+      .sort((a, b) => {
+        const rDiff = (rank[a.evaluation.status] ?? 9) - (rank[b.evaluation.status] ?? 9);
+        if (rDiff !== 0) return rDiff;
+        const pDiff = (a.schedule.period || 1) - (b.schedule.period || 1);
+        if (pDiff !== 0) return pDiff;
+        return a.schedule.classId.localeCompare(b.schedule.classId, undefined, { numeric: true });
+      })
+      .slice(0, 15);
+  }, [todayEvaluations]);
 
   // Average student score across all grades
   const averageGrade =
@@ -84,9 +120,6 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
       : '-';
 
   const bkPriorityCount = priorityBkStudents.length;
-
-  // Monitoring schedules for today
-  const todaysScheduleList = todaysAllSchedules.slice(0, 12);
 
   // Subject Average Score Bar Chart (real grades only)
   const subjectAverages = subjects.slice(0, 8).map((sub) => {
@@ -128,11 +161,15 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
             Dashboard Eksekutif Kepala Sekolah
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
-            Pemantauan langsung seluruh aktivitas sekolah, kehadiran real-time hari ini, capaian hasil belajar, dan mitigasi pelanggaran siswa {settings.schoolName}.
+            Pemantauan langsung seluruh aktivitas sekolah, kehadiran real-time hari ini, absensi melewati jam pelajaran (TIDAK ADA DATA), capaian hasil belajar, dan mitigasi pelanggaran siswa {settings.schoolName}.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="px-3 py-2 bg-white/10 rounded-xl border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 font-mono">
+            <Clock className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Jam Aplikasi: <strong className="text-white">{currentClockLabel} WIB</strong></span>
+          </div>
           <div className="px-3.5 py-2 bg-white/10 rounded-xl border border-white/10 text-xs text-slate-200">
             <span>Tahun Ajaran: </span>
             <strong className="text-white font-mono">{settings.activeAcademicYear} ({settings.activeSemester})</strong>
@@ -157,16 +194,26 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
         <StatCard
           title="Kehadiran Guru"
           value={scheduledCountToday > 0 ? `${teacherAttendanceRate}%` : '-'}
-          subtitle={`${todaysSessions.length}/${scheduledCountToday} Sesi ${todayDayName}`}
+          subtitle={
+            missedSessionsToday.length > 0
+              ? `${completedTodayCount}/${scheduledCountToday} · ${missedSessionsToday.length} Tidak Ada Data`
+              : `${completedTodayCount}/${scheduledCountToday} Sesi ${todayDayName}`
+          }
           icon={Activity}
-          accentColor="blue"
+          accentColor={missedSessionsToday.length > 0 ? 'rose' : 'blue'}
         />
 
         <StatCard title="Siswa Sakit" value={totalSakit} subtitle="Presensi Hari Ini" icon={Clock} accentColor="blue" />
         <StatCard title="Siswa Izin" value={totalIzin} subtitle="Presensi Hari Ini" icon={Clock} accentColor="amber" />
         <StatCard title="Tanpa Keterangan" value={totalAlpa} subtitle="Perlu Penelusuran" icon={AlertCircle} accentColor="rose" />
         <StatCard title="Rata-Rata Nilai" value={averageGrade} subtitle={grades.length > 0 ? `${grades.length} Entri Nilai` : 'Belum ada nilai'} icon={TrendingUp} accentColor="emerald" />
-        <StatCard title="Laporan KBM Masuk" value={todaysSessions.length} subtitle="Sesi Terisi Hari Ini" icon={CheckCircle2} accentColor="emerald" />
+        <StatCard
+          title="Absen Lewat Jam"
+          value={`${missedSessionsToday.length} Sesi`}
+          subtitle={missedSessionsToday.length > 0 ? 'Status: TIDAK ADA DATA' : 'Semua Terkendali'}
+          icon={Lock}
+          accentColor={missedSessionsToday.length > 0 ? 'rose' : 'emerald'}
+        />
         <StatCard
           title="Kasus Prioritas BK"
           value={`${bkPriorityCount} Kasus`}
@@ -187,16 +234,88 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
         </div>
       </div>
 
+      {/* Prominent Principal Alert Panel when any lesson passed without attendance input */}
+      {missedSessionsToday.length > 0 && (
+        <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
+                    Pemantauan Kepala Sekolah · Absensi Tidak Terinput
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-rose-700 text-white font-mono text-[10px] font-bold">
+                    {missedSessionsToday.length} SESI · TIDAK ADA DATA
+                  </span>
+                </div>
+                <p className="text-xs text-rose-800 mt-1 leading-relaxed">
+                  Sesi pembelajaran berikut telah melewati batas jam pelajaran sesuai jam aplikasi (<strong>{currentClockLabel} WIB</strong>) tanpa input presensi dari guru pengampu. Input guru dikunci otomatis dan data absensi kelas terbaca <strong>TIDAK ADA DATA</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('monitoring')}
+                className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+              >
+                Buka Monitoring Kelas →
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('realtime_reports')}
+                className="px-3 py-1.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                Laporan Realtime →
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+            {missedSessionsToday.slice(0, 6).map(({ schedule, evaluation }) => (
+              <div
+                key={schedule.id}
+                className="bg-white border border-rose-200 rounded-xl px-3 py-2.5 text-xs flex flex-col justify-between gap-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-rose-900 truncate">
+                    Kelas {schedule.classId} · {schedule.subjectName}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-mono text-[10px] font-bold shrink-0">
+                    TIDAK ADA DATA
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-600 gap-2">
+                  <span className="truncate font-medium">{schedule.teacherName}</span>
+                  <span className="font-mono text-rose-700 shrink-0">
+                    {schedule.periodDisplay} · Batas {evaluation.endTime}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          {missedSessionsToday.length > 6 && (
+            <p className="text-[11px] font-semibold text-rose-700">
+              + {missedSessionsToday.length - 6} sesi lainnya berstatus TIDAK ADA DATA. Klik &quot;Buka Monitoring Kelas&quot; untuk rincian lengkap &amp; kirim peringatan ke guru pengampu.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Laporan Realtime Masuk Terkini Preview Strip */}
       <div className="bg-gradient-to-r from-slate-900 to-blue-950 rounded-xl p-5 text-white shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              <span>Laporan Realtime Masuk dari Guru, Walas & Guru BK</span>
+              <span>Laporan Realtime Masuk dari Guru, Walas &amp; Guru BK</span>
             </h3>
             <p className="text-xs text-slate-300 mt-0.5">
-              Kepala Sekolah menerima laporan administrasi KBM, pembinaan walas, dan penanganan BK secara langsung
+              Kepala Sekolah menerima laporan administrasi KBM, pantauan absen lewat jam (TIDAK ADA DATA), pembinaan walas, dan penanganan BK secara langsung
             </p>
           </div>
           <button
@@ -210,9 +329,12 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
           <div className="bg-white/10 rounded-lg p-3 border border-white/10">
             <span className="text-[10px] uppercase font-mono text-blue-300 font-bold block">1. Guru Mapel</span>
-            <p className="font-semibold text-white mt-1">Presensi KBM & Jurnal Terisi</p>
+            <p className="font-semibold text-white mt-1">Presensi KBM &amp; Pantauan Batas Jam</p>
             <p className="text-[11px] text-slate-300 mt-0.5 line-clamp-2">
-              {todaysSessions.length} sesi pembelajaran KBM hari ini ({today}) telah disubmit guru mata pelajaran.
+              {completedTodayCount} sesi terinput hari ini ({today}).
+              {missedSessionsToday.length > 0
+                ? ` ${missedSessionsToday.length} sesi lewat jam pelajaran terbaca TIDAK ADA DATA.`
+                : ' Belum ada sesi lewat jam yang terlewat.'}
             </p>
           </div>
 
@@ -240,20 +362,20 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
           <div>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Activity className="w-4 h-4 text-blue-600" />
-              <span>Monitoring Pembelajaran & Presensi Kelas ({todayDayName}, {today})</span>
+              <span>Monitoring Pembelajaran &amp; Presensi Kelas ({todayDayName}, {today})</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Status real-time absensi dan pengisian administrasi kelas per jam pelajaran berjalan
+              Status real-time absensi berdasarkan jam aplikasi ({currentClockLabel} WIB) — sesi lewat jam tanpa input otomatis bertanda TIDAK ADA DATA
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <button
-              onClick={() => onNavigate('schedule')}
+              onClick={() => onNavigate('monitoring')}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold shadow-2xs transition-colors cursor-pointer"
             >
               <CalendarDays className="w-3.5 h-3.5" />
-              <span>Semua Jadwal Pembelajaran</span>
+              <span>Monitoring Lengkap</span>
             </button>
             <div className="flex flex-wrap items-center gap-2.5 sm:pl-2 sm:border-l border-slate-200">
               <span className="flex items-center gap-1.5 text-emerald-700 font-semibold text-[11px]">
@@ -264,15 +386,19 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                 <span>Berlangsung</span>
               </span>
-              <span className="flex items-center gap-1.5 text-rose-700 font-semibold text-[11px]">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                <span>Belum Absen</span>
+              <span className="flex items-center gap-1.5 text-rose-700 font-bold text-[11px]">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
+                <span>TIDAK ADA DATA</span>
+              </span>
+              <span className="flex items-center gap-1.5 text-slate-600 font-semibold text-[11px]">
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+                <span>Menunggu</span>
               </span>
             </div>
           </div>
         </div>
 
-        {todaysScheduleList.length === 0 ? (
+        {prioritizedEvaluations.length === 0 ? (
           <div className="text-center py-8 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
             Belum ada jadwal pembelajaran untuk hari {todayDayName}.
           </div>
@@ -280,42 +406,61 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
           <>
             {/* Mobile Vertical Cards */}
             <div className="block md:hidden space-y-2.5">
-              {todaysScheduleList.map((sch) => {
-                const ses = attendanceSessions.find(
-                  (s) =>
-                    s.date === today &&
-                    (s.scheduleId === sch.id ||
-                      (s.classId === sch.classId && s.subjectCode === sch.subjectCode && s.period === sch.period))
-                );
-                const isCompleted = !!ses;
-                const startM = parseTimeToMin(sch.startTime);
-                const endM = parseTimeToMin(sch.endTime);
-                const isOngoing = !isCompleted && startM >= 0 && endM >= 0 && nowMinutes >= startM && nowMinutes <= endM;
+              {prioritizedEvaluations.map(({ schedule: sch, evaluation }) => {
+                const isCompleted = evaluation.status === 'submitted';
+                const isExpiredMissed = evaluation.isExpiredMissed;
+                const isOngoing = evaluation.status === 'ongoing';
 
                 let statusText = 'Sudah Melakukan Absensi';
                 let statusBadge = 'bg-emerald-50 text-emerald-800 border-emerald-200';
-                if (!isCompleted && isOngoing) {
+                if (isExpiredMissed) {
+                  statusText = 'TIDAK ADA DATA (Lewat Jam)';
+                  statusBadge = 'bg-rose-100 text-rose-900 border-rose-300 font-bold';
+                } else if (isOngoing) {
                   statusText = 'Sedang Berlangsung';
                   statusBadge = 'bg-amber-50 text-amber-800 border-amber-200';
                 } else if (!isCompleted) {
-                  statusText = 'Belum Absensi';
-                  statusBadge = 'bg-rose-50 text-rose-800 border-rose-200';
+                  statusText = 'Menunggu Jadwal';
+                  statusBadge = 'bg-slate-100 text-slate-700 border-slate-200';
                 }
 
                 return (
-                  <div key={sch.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5 text-xs">
+                  <div
+                    key={sch.id}
+                    className={`p-3 rounded-xl border space-y-1.5 text-xs ${
+                      isExpiredMissed
+                        ? 'border-rose-300 bg-rose-50/50'
+                        : 'border-slate-200 bg-slate-50/50'
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-blue-700">Kelas {sch.classId} · {sch.subjectName}</span>
-                      <span className="font-mono text-[11px] text-slate-500">Jam {sch.period}</span>
+                      <span className="font-bold text-blue-700">
+                        Kelas {sch.classId} · {sch.subjectName}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-500">
+                        {sch.periodDisplay}
+                      </span>
                     </div>
-                    <p className="text-slate-700">{sch.teacherName} <span className="font-mono text-[10px] text-slate-400">({sch.startTime} - {sch.endTime})</span></p>
+                    <p className="text-slate-700">
+                      {sch.teacherName}{' '}
+                      <span className="font-mono text-[10px] text-slate-400">
+                        ({evaluation.startTime} - {evaluation.endTime})
+                      </span>
+                    </p>
                     <div className="flex items-center justify-between pt-1">
-                      <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-semibold ${statusBadge}`}>
-                        {statusText}
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold ${statusBadge}`}>
+                        {isExpiredMissed && <Lock className="w-2.5 h-2.5" />}
+                        <span>{statusText}</span>
                       </span>
-                      <span className={`text-[11px] font-semibold ${isCompleted ? 'text-emerald-700' : 'text-slate-400'}`}>
-                        {isCompleted ? '✓ Jurnal Terisi' : 'Belum Submit'}
-                      </span>
+                      {isCompleted ? (
+                        <span className="text-[11px] font-semibold text-emerald-700">✓ Jurnal Terisi</span>
+                      ) : isExpiredMissed ? (
+                        <span className="text-[11px] font-bold text-rose-700">TIDAK ADA DATA</span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          {isOngoing ? 'Menunggu Submit' : 'Belum Mulai'}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -337,38 +482,40 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {todaysScheduleList.map((sch) => {
-                    const ses = attendanceSessions.find(
-                      (s) =>
-                        s.date === today &&
-                        (s.scheduleId === sch.id ||
-                          (s.classId === sch.classId && s.subjectCode === sch.subjectCode && s.period === sch.period))
-                    );
-                    const isCompleted = !!ses;
-                    const startM = parseTimeToMin(sch.startTime);
-                    const endM = parseTimeToMin(sch.endTime);
-                    const isOngoing = !isCompleted && startM >= 0 && endM >= 0 && nowMinutes >= startM && nowMinutes <= endM;
+                  {prioritizedEvaluations.map(({ schedule: sch, evaluation }) => {
+                    const isCompleted = evaluation.status === 'submitted';
+                    const isExpiredMissed = evaluation.isExpiredMissed;
+                    const isOngoing = evaluation.status === 'ongoing';
 
                     let statusText = 'Sudah Melakukan Absensi';
                     let statusBadge = 'bg-emerald-50 text-emerald-800 border-emerald-200';
-                    if (!isCompleted && isOngoing) {
-                      statusText = 'Pembelajaran Sedang Berlangsung';
+                    if (isExpiredMissed) {
+                      statusText = 'TIDAK ADA DATA (Lewat Jam)';
+                      statusBadge = 'bg-rose-100 text-rose-900 border-rose-300 font-bold';
+                    } else if (isOngoing) {
+                      statusText = 'Sedang Berlangsung';
                       statusBadge = 'bg-amber-50 text-amber-800 border-amber-200';
                     } else if (!isCompleted) {
-                      statusText = 'Belum Absensi (Menunggu Guru)';
-                      statusBadge = 'bg-rose-50 text-rose-800 border-rose-200';
+                      statusText = 'Menunggu Jadwal';
+                      statusBadge = 'bg-slate-100 text-slate-700 border-slate-200';
                     }
 
                     return (
-                      <tr key={sch.id} className="hover:bg-slate-50">
+                      <tr
+                        key={sch.id}
+                        className={isExpiredMissed ? 'bg-rose-50/40 hover:bg-rose-50/80' : 'hover:bg-slate-50'}
+                      >
                         <td className="py-2.5 px-3 font-bold text-blue-700">{sch.classId}</td>
                         <td className="py-2.5 px-4 font-semibold text-slate-900">{sch.subjectName}</td>
                         <td className="py-2.5 px-4 text-slate-700">{sch.teacherName}</td>
-                        <td className="py-2.5 px-3 font-mono font-medium text-slate-600">Jam {sch.period}</td>
-                        <td className="py-2.5 px-3 font-mono text-slate-500">{sch.startTime} - {sch.endTime}</td>
+                        <td className="py-2.5 px-3 font-mono font-medium text-slate-600">{sch.periodDisplay}</td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500">
+                          {evaluation.startTime} - {evaluation.endTime}
+                        </td>
                         <td className="py-2.5 px-4 text-center">
-                          <span className={`inline-block px-2.5 py-0.5 rounded border text-[11px] font-semibold ${statusBadge}`}>
-                            {statusText}
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded border text-[11px] font-semibold ${statusBadge}`}>
+                            {isExpiredMissed && <Lock className="w-3 h-3" />}
+                            <span>{statusText}</span>
                           </span>
                         </td>
                         <td className="py-2.5 px-4 text-center">
@@ -377,8 +524,14 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               <span>Jurnal Terisi</span>
                             </span>
+                          ) : isExpiredMissed ? (
+                            <span className="text-rose-700 font-bold text-[11px]">
+                              TIDAK ADA DATA
+                            </span>
                           ) : (
-                            <span className="text-slate-400 text-[11px]">Belum Submit</span>
+                            <span className="text-slate-400 text-[11px]">
+                              {isOngoing ? 'Menunggu Submit' : 'Belum Mulai'}
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -416,3 +569,4 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
     </div>
   );
 };
+

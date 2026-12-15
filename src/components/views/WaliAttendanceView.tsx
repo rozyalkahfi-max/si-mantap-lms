@@ -1,10 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   Download,
   Printer,
   Info,
   BookOpen,
+  Lock,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -12,9 +16,15 @@ import { AttendanceStatus } from '../../types';
 import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
 import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import {
+  evaluateDailySchedules,
+  formatClockHHMM,
+  getIndonesianDayFromDate,
+  getLocalISODate,
+} from '../../utils/attendanceDeadlineHelper';
 
 export const WaliAttendanceView: React.FC = () => {
-  const { students, teachers, classes, attendanceSessions, settings } = useSchool();
+  const { students, teachers, classes, schedules, attendanceSessions, settings } = useSchool();
   const { currentUser, activeRole } = useAuth();
 
   const teacherProfile = useMemo(() => resolveTeacherProfile(currentUser, teachers), [currentUser, teachers]);
@@ -41,10 +51,30 @@ export const WaliAttendanceView: React.FC = () => {
     return myClassId ? students.filter((s) => s.classId === myClassId) : [];
   }, [students, myClassId]);
 
-  // Date selection
-  const today = new Date().toISOString().split('T')[0];
-  const [selectedDate, setSelectedDate] = useState<string>(today);
+  // Live app clock (ticks every 15s)
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Date selection (local timezone)
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalISODate(new Date()));
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+
+  // Evaluate all scheduled sessions for this class on selectedDate against live clock
+  const classScheduleEvaluations = useMemo(() => {
+    if (!myClassId) return [];
+    return evaluateDailySchedules(schedules, attendanceSessions, selectedDate, now, myClassId);
+  }, [schedules, attendanceSessions, selectedDate, now, myClassId]);
+
+  const missedClassSessionsToday = useMemo(
+    () => classScheduleEvaluations.filter((item) => item.evaluation.isExpiredMissed),
+    [classScheduleEvaluations]
+  );
+
+  const hasMissedSessionsToday = missedClassSessionsToday.length > 0;
+  const noDataFallbackLabel = hasMissedSessionsToday ? 'TIDAK ADA DATA' : 'Belum Ada Sesi';
 
   // Filter attendance sessions submitted by subject teachers for this class on selected date
   const classSessionsToday = useMemo(() => {
@@ -145,6 +175,13 @@ export const WaliAttendanceView: React.FC = () => {
     recordedToday > 0 ? Math.round((countH / recordedToday) * 100) : null;
 
   const handleExportExcel = async () => {
+    const missedText =
+      missedClassSessionsToday.length > 0
+        ? ` · TIDAK ADA DATA (${missedClassSessionsToday.length} Sesi Lewat Jam: ${missedClassSessionsToday
+            .map((m) => `${m.schedule.subjectName} ${m.schedule.periodDisplay}`)
+            .join(', ')})`
+        : '';
+
     const rows = classStudents.map((st, idx) => {
       const data = studentDailyStatus[st.id];
       return {
@@ -155,8 +192,12 @@ export const WaliAttendanceView: React.FC = () => {
         gender: st.gender,
         kelas: st.classId,
         tanggal: selectedDate,
-        status: data?.status || 'Belum Ada Sesi',
-        catatan: data?.notes.join('; ') || '-',
+        status: data?.status || noDataFallbackLabel,
+        catatan:
+          data?.notes.join('; ') ||
+          (hasMissedSessionsToday && !data?.status
+            ? `TIDAK ADA DATA (${missedClassSessionsToday.length} sesi lewat jam pelajaran)`
+            : '-'),
         hadir: data?.cumulative.hadir || 0,
         sakit: data?.cumulative.sakit || 0,
         izin: data?.cumulative.izin || 0,
@@ -171,11 +212,11 @@ export const WaliAttendanceView: React.FC = () => {
       documentTitle: `REKAPITULASI PRESENSI HARIAN & AKUMULASI SEMESTER — KELAS ${myClassId}`,
       metaRows: [
         { label: 'Rombongan Belajar', value: `Kelas ${myClassId}` },
-        { label: 'Tanggal Rekap', value: selectedDate },
+        { label: 'Tanggal Rekap', value: `${selectedDate} (${getIndonesianDayFromDate(selectedDate)})` },
         { label: 'Wali Kelas', value: myClassRoom?.homeroomTeacherName || currentUser?.name || '-' },
         { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
       ],
-      summaryText: `Ringkasan Harian (${selectedDate}): ${countH} Hadir · ${countS} Sakit · ${countI} Izin · ${countA} Alpa · Tingkat Kehadiran: ${dailyAttendanceRate !== null ? `${dailyAttendanceRate}%` : '-'}`,
+      summaryText: `Ringkasan Harian (${selectedDate}): ${countH} Hadir · ${countS} Sakit · ${countI} Izin · ${countA} Alpa · Kehadiran: ${dailyAttendanceRate !== null ? `${dailyAttendanceRate}%` : '-'}${missedText}`,
       theme: 'blue',
       orientation: 'landscape',
       columns: [
@@ -265,31 +306,97 @@ export const WaliAttendanceView: React.FC = () => {
       </div>
 
       {/* Date Filter & Subject Submissions Summary */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
             <div>
               <label className="block text-[11px] font-semibold text-slate-500">
-                Pilih Tanggal Rekap Kehadiran
+                Pilih Tanggal Rekap Kehadiran ({getIndonesianDayFromDate(selectedDate)})
               </label>
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="mt-0.5 px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-600 font-mono font-medium text-slate-900 bg-slate-50"
-              />
+              <div className="flex items-center gap-2 mt-0.5">
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-600 font-mono font-medium text-slate-900 bg-slate-50"
+                />
+                <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-1 rounded border border-slate-200">
+                  Jam: {formatClockHHMM(now)} WIB
+                </span>
+              </div>
             </div>
           </div>
 
-          <div className="text-xs text-slate-600">
-            <span className="font-semibold block text-slate-800">
-              Sesi Pembelajaran Diterima Tanggal Ini: {classSessionsToday.length} Sesi
-            </span>
-            <div className="flex flex-wrap gap-1.5 mt-1">
-              {classSessionsToday.length === 0 ? (
+          <div className="text-xs text-slate-600 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">
+                Status Sesi Pembelajaran Kelas {myClassId}: {classSessionsToday.length} Terinput
+                {missedClassSessionsToday.length > 0 && (
+                  <span className="ml-2 text-rose-700 font-bold">
+                    · {missedClassSessionsToday.length} TIDAK ADA DATA (Lewat Jam)
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {classScheduleEvaluations.length > 0 ? (
+                classScheduleEvaluations.map(({ schedule, evaluation }) => {
+                  if (evaluation.status === 'submitted') {
+                    return (
+                      <span
+                        key={schedule.id}
+                        className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      >
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span>
+                          {schedule.subjectName} ({schedule.periodDisplay} · {schedule.teacherName.split(' ')[0]})
+                        </span>
+                      </span>
+                    );
+                  }
+                  if (evaluation.isExpiredMissed) {
+                    return (
+                      <span
+                        key={schedule.id}
+                        className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-300"
+                        title={evaluation.shortReason}
+                      >
+                        <Lock className="w-3 h-3 text-rose-600 shrink-0" />
+                        <span>
+                          TIDAK ADA DATA · {schedule.subjectName} ({schedule.periodDisplay} / {evaluation.endTime} WIB · {schedule.teacherName.split(' ')[0]})
+                        </span>
+                      </span>
+                    );
+                  }
+                  if (evaluation.status === 'ongoing') {
+                    return (
+                      <span
+                        key={schedule.id}
+                        className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
+                      >
+                        <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                        <span>
+                          Berlangsung · {schedule.subjectName} ({schedule.periodDisplay})
+                        </span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
+                      key={schedule.id}
+                      className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-slate-50 text-slate-600 border border-slate-200"
+                    >
+                      <BookOpen className="w-3 h-3 text-slate-400 shrink-0" />
+                      <span>
+                        Menunggu · {schedule.subjectName} ({schedule.periodDisplay} · {evaluation.startTime} WIB)
+                      </span>
+                    </span>
+                  );
+                })
+              ) : classSessionsToday.length === 0 ? (
                 <span className="text-slate-400 text-[11px] italic">
-                  Belum ada sesi KBM yang disubmit guru mapel untuk tanggal ini.
+                  Tidak ada jadwal KBM terjadwal atau sesi yang disubmit untuk hari {getIndonesianDayFromDate(selectedDate)}.
                 </span>
               ) : (
                 classSessionsToday.map((ses) => (
@@ -305,6 +412,33 @@ export const WaliAttendanceView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Missed Sessions Alert Banner */}
+        {missedClassSessionsToday.length > 0 && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-950 text-xs space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-rose-900">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  {missedClassSessionsToday.length} Sesi Jam Pelajaran Terlewat Tanpa Input Absensi — Keterangan: TIDAK ADA DATA
+                </span>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-rose-700 text-white font-mono text-[10px] font-bold">
+                TERPANTAU KEPALA SEKOLAH
+              </span>
+            </div>
+            <p className="text-[11px] text-rose-800 leading-relaxed">
+              Guru pengampu melewati batas jam pembelajaran sehingga sistem mengunci input absensi dan mencatat status{' '}
+              <strong>TIDAK ADA DATA</strong>:{' '}
+              {missedClassSessionsToday
+                .map(
+                  (m) =>
+                    `${m.schedule.subjectName} (${m.schedule.periodDisplay}, ${m.evaluation.startTime}-${m.evaluation.endTime} WIB, Guru: ${m.schedule.teacherName})`
+                )
+                .join(' · ')}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Daily Metrics Strip */}
@@ -362,7 +496,9 @@ export const WaliAttendanceView: React.FC = () => {
           {classStudents.map((st, idx) => {
             const data = studentDailyStatus[st.id];
             const status = data?.status;
-            let badge = 'bg-slate-100 text-slate-600 border-slate-200';
+            let badge = hasMissedSessionsToday
+              ? 'bg-rose-100 text-rose-800 border-rose-300 font-extrabold'
+              : 'bg-slate-100 text-slate-600 border-slate-200';
             if (status === 'Hadir') badge = 'bg-emerald-50 text-emerald-800 border-emerald-200';
             else if (status === 'Sakit') badge = 'bg-blue-50 text-blue-800 border-blue-200';
             else if (status === 'Izin') badge = 'bg-amber-50 text-amber-800 border-amber-200';
@@ -380,7 +516,7 @@ export const WaliAttendanceView: React.FC = () => {
                     </span>
                   </div>
                   <span className={`shrink-0 px-2.5 py-0.5 rounded border text-[11px] font-semibold ${badge}`}>
-                    {status || 'Belum Ada Sesi'}
+                    {status || noDataFallbackLabel}
                   </span>
                 </div>
 
@@ -431,7 +567,9 @@ export const WaliAttendanceView: React.FC = () => {
                 const data = studentDailyStatus[st.id];
                 const status = data?.status;
 
-                let badge = 'bg-slate-100 text-slate-600 border-slate-200';
+                let badge = hasMissedSessionsToday
+                  ? 'bg-rose-100 text-rose-800 border-rose-300 font-extrabold'
+                  : 'bg-slate-100 text-slate-600 border-slate-200';
                 if (status === 'Hadir') badge = 'bg-emerald-50 text-emerald-800 border-emerald-200';
                 else if (status === 'Sakit') badge = 'bg-blue-50 text-blue-800 border-blue-200';
                 else if (status === 'Izin') badge = 'bg-amber-50 text-amber-800 border-amber-200';
@@ -453,7 +591,7 @@ export const WaliAttendanceView: React.FC = () => {
                     </td>
                     <td className="py-2.5 px-4 text-center">
                       <span className={`inline-block px-2.5 py-0.5 rounded border text-[11px] font-semibold ${badge}`}>
-                        {status || 'Belum Ada Sesi'}
+                        {status || noDataFallbackLabel}
                       </span>
                     </td>
                     <td className="py-2.5 px-4 text-slate-600 text-[11px]">
@@ -465,6 +603,10 @@ export const WaliAttendanceView: React.FC = () => {
                             </span>
                           ))}
                         </div>
+                      ) : !status && hasMissedSessionsToday ? (
+                        <span className="text-rose-700 font-semibold">
+                          TIDAK ADA DATA ({missedClassSessionsToday.length} sesi lewat jam pelajaran)
+                        </span>
                       ) : (
                         <span className="text-slate-400">-</span>
                       )}
@@ -545,10 +687,14 @@ export const WaliAttendanceView: React.FC = () => {
                     <td className="border border-slate-300 py-1 px-3 font-semibold">{st.name}</td>
                     <td className="border border-slate-300 py-1 px-2 text-center font-mono">{st.gender}</td>
                     <td className="border border-slate-300 py-1 px-3 text-center font-bold">
-                      {data?.status || 'Belum Ada Sesi'}
+                      {data?.status || noDataFallbackLabel}
                     </td>
                     <td className="border border-slate-300 py-1 px-3 text-slate-700 text-[11px]">
-                      {data?.notes && data.notes.length > 0 ? data.notes.join('; ') : '-'}
+                      {data?.notes && data.notes.length > 0
+                        ? data.notes.join('; ')
+                        : !data?.status && hasMissedSessionsToday
+                        ? `TIDAK ADA DATA (${missedClassSessionsToday.length} sesi lewat jam)`
+                        : '-'}
                     </td>
                     <td className="border border-slate-300 py-1 px-2 text-center font-mono text-[10px]">
                       H:{data?.cumulative.hadir || 0} S:{data?.cumulative.sakit || 0} I:{data?.cumulative.izin || 0} A:{data?.cumulative.alpa || 0}

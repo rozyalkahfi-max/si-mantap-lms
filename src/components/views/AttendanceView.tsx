@@ -17,6 +17,8 @@ import {
   ChevronRight,
   Info,
   UserCheck,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -33,6 +35,11 @@ import {
   getTeacherTaughtClasses,
   normalizePersonName,
 } from '../../utils/teacherScheduleHelper';
+import {
+  evaluateAttendanceWindow,
+  formatClockHHMM,
+  getLocalISODate,
+} from '../../utils/attendanceDeadlineHelper';
 
 export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ initialTab = 'input' }) => {
   const {
@@ -106,15 +113,26 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     return Array.from(new Set(availableConsolidatedSchedules.map((s) => s.classId))).sort();
   }, [availableConsolidatedSchedules]);
 
-  // Date selection: check for target date from dashboard or default to today
-  const today = new Date().toISOString().split('T')[0];
+  // Live app clock (ticks every 15s so deadline lock triggers automatically when lesson ends)
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Date selection: check for target date from dashboard or default to today (local timezone)
+  const today = getLocalISODate(now);
+  const currentClockLabel = formatClockHHMM(now);
   const [selectedDate, setSelectedDate] = useState<string>(() => {
     try {
       const stored = sessionStorage.getItem('SIMANTAP_targetDate');
       if (stored) return stored;
     } catch {}
-    return today;
+    return getLocalISODate(new Date());
   });
+  const [adminUnlockOverride, setAdminUnlockOverride] = useState(false);
 
   // Calculate day name in Indonesian from selectedDate
   const getDayName = (dateStr: string): string => {
@@ -210,6 +228,40 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     return findAttendanceForConsolidated(attendanceSessions, currentSchedule, selectedDate);
   }, [currentSchedule, attendanceSessions, selectedDate]);
 
+  // Evaluate lesson time window against live application clock
+  const currentWindowEval = useMemo(() => {
+    if (!currentSchedule) return null;
+    return evaluateAttendanceWindow(
+      currentSchedule,
+      selectedDate,
+      Boolean(existingSession),
+      now
+    );
+  }, [currentSchedule, selectedDate, existingSession, now]);
+
+  const isExpiredMissed = Boolean(currentWindowEval?.isExpiredMissed);
+  const isFormLocked =
+    Boolean(currentWindowEval?.isInputLocked) &&
+    !(activeRole === 'admin_operator' && adminUnlockOverride);
+
+  // Reset admin emergency override whenever schedule or date changes
+  useEffect(() => {
+    setAdminUnlockOverride(false);
+  }, [selectedScheduleId, selectedDate]);
+
+  // Today's expired missed sessions for this teacher (or filtered view) to surface in Recap tab
+  const todayDayName = useMemo(() => getDayName(today), [today]);
+  const todayMissedSessions = useMemo(() => {
+    return availableConsolidatedSchedules
+      .filter((s) => s.day === todayDayName)
+      .map((sch) => {
+        const ses = findAttendanceForConsolidated(attendanceSessions, sch, today);
+        const ev = evaluateAttendanceWindow(sch, today, Boolean(ses), now);
+        return { schedule: sch, evaluation: ev };
+      })
+      .filter((item) => item.evaluation.isExpiredMissed);
+  }, [availableConsolidatedSchedules, attendanceSessions, today, todayDayName, now]);
+
   // Attendance state for students
   const [records, setRecords] = useState<Record<string, AttendanceStatus>>({});
   const [studentNotes, setStudentNotes] = useState<Record<string, string>>({});
@@ -236,6 +288,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   }, [selectedScheduleId, selectedDate, existingSession, classStudents]);
 
   const handleStatusChange = (studentId: string, status: AttendanceStatus) => {
+    if (isFormLocked) return;
     setRecords((prev) => ({
       ...prev,
       [studentId]: status,
@@ -243,6 +296,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   };
 
   const handleStudentNoteChange = (studentId: string, text: string) => {
+    if (isFormLocked) return;
     setStudentNotes((prev) => ({
       ...prev,
       [studentId]: text,
@@ -250,6 +304,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   };
 
   const handleMarkAll = (status: AttendanceStatus) => {
+    if (isFormLocked) return;
     const updated: Record<string, AttendanceStatus> = {};
     classStudents.forEach((st) => {
       updated[st.id] = status;
@@ -259,7 +314,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentSchedule) return;
+    if (!currentSchedule || isFormLocked) return;
 
     // 1. Save attendance session including studentNotes
     saveAttendanceSession({
@@ -639,30 +694,57 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       </div>
                     ) : schedulesOnSelectedDay.length === 1 ? (
                       /* Single session: clean prominent card */
-                      <div className="p-2.5 bg-blue-50/80 border border-blue-200 rounded-lg flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-1 rounded bg-blue-700 text-white font-bold text-xs">
-                            Kelas {schedulesOnSelectedDay[0].classId}
-                          </span>
-                          <span className="font-bold text-xs text-slate-900">
-                            {schedulesOnSelectedDay[0].subjectName}
-                          </span>
-                          <span className="text-xs text-slate-600 font-mono">
-                            ({schedulesOnSelectedDay[0].periodDisplay} · {schedulesOnSelectedDay[0].timeDisplay} WIB)
-                          </span>
-                        </div>
-                        {findAttendanceForConsolidated(attendanceSessions, schedulesOnSelectedDay[0], selectedDate) ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                            Presensi Tersimpan
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded">
-                            <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-                            Belum Diabsen
-                          </span>
-                        )}
-                      </div>
+                      (() => {
+                        const onlySch = schedulesOnSelectedDay[0];
+                        const isSub = Boolean(findAttendanceForConsolidated(attendanceSessions, onlySch, selectedDate));
+                        const ev = evaluateAttendanceWindow(onlySch, selectedDate, isSub, now);
+                        return (
+                          <div
+                            className={`p-2.5 border rounded-lg flex flex-wrap items-center justify-between gap-2 ${
+                              ev.isExpiredMissed
+                                ? 'bg-rose-50/90 border-rose-300'
+                                : 'bg-blue-50/80 border-blue-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2.5 py-1 rounded text-white font-bold text-xs ${
+                                  ev.isExpiredMissed ? 'bg-rose-700' : 'bg-blue-700'
+                                }`}
+                              >
+                                Kelas {onlySch.classId}
+                              </span>
+                              <span className="font-bold text-xs text-slate-900">
+                                {onlySch.subjectName}
+                              </span>
+                              <span className="text-xs text-slate-600 font-mono">
+                                ({onlySch.periodDisplay} · {ev.startTime} - {ev.endTime} WIB)
+                              </span>
+                            </div>
+                            {isSub ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                Presensi Tersimpan
+                              </span>
+                            ) : ev.isExpiredMissed ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2 py-0.5 rounded">
+                                <Lock className="w-3.5 h-3.5 text-rose-600" />
+                                TIDAK ADA DATA (Lewat Jam)
+                              </span>
+                            ) : ev.status === 'ongoing' ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded">
+                                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                                Berlangsung · Sisa {ev.remainingMinutes ?? 0} mnt
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded">
+                                <AlertCircle className="w-3.5 h-3.5 text-blue-600" />
+                                Belum Diabsen (Batas {ev.endTime} WIB)
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()
                     ) : (
                       /* Multiple sessions for today: select dropdown and quick buttons */
                       <div className="space-y-2">
@@ -672,10 +754,18 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white font-medium text-slate-900"
                         >
                           {schedulesOnSelectedDay.map((s) => {
-                            const isSubmitted = findAttendanceForConsolidated(attendanceSessions, s, selectedDate);
+                            const isSubmitted = Boolean(findAttendanceForConsolidated(attendanceSessions, s, selectedDate));
+                            const ev = evaluateAttendanceWindow(s, selectedDate, isSubmitted, now);
+                            const statusSuffix = isSubmitted
+                              ? '✓ Sudah Disimpan'
+                              : ev.isExpiredMissed
+                              ? '🔒 TIDAK ADA DATA (Lewat Jam)'
+                              : ev.status === 'ongoing'
+                              ? `⏱ Berlangsung (Batas ${ev.endTime} WIB)`
+                              : `⚠ Belum Diabsen (Batas ${ev.endTime} WIB)`;
                             return (
                               <option key={s.id} value={s.id}>
-                                Kelas {s.classId} · {s.subjectName} ({s.periodDisplay} - {s.timeDisplay} WIB) {isSubmitted ? '✓ Sudah Disimpan' : '⚠ Belum Diabsen'}
+                                Kelas {s.classId} · {s.subjectName} ({s.periodDisplay} - {ev.startTime} s/d {ev.endTime} WIB) {statusSuffix}
                               </option>
                             );
                           })}
@@ -684,7 +774,8 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         <div className="flex flex-wrap items-center gap-1.5">
                           {schedulesOnSelectedDay.map((s) => {
                             const isSelected = s.id === selectedScheduleId;
-                            const isSubmitted = findAttendanceForConsolidated(attendanceSessions, s, selectedDate);
+                            const isSubmitted = Boolean(findAttendanceForConsolidated(attendanceSessions, s, selectedDate));
+                            const ev = evaluateAttendanceWindow(s, selectedDate, isSubmitted, now);
                             return (
                               <button
                                 key={s.id}
@@ -692,16 +783,31 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                 onClick={() => setSelectedScheduleId(s.id)}
                                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
                                   isSelected
-                                    ? 'bg-blue-700 text-white shadow-xs font-bold'
+                                    ? ev.isExpiredMissed
+                                      ? 'bg-rose-700 text-white shadow-xs font-bold'
+                                      : 'bg-blue-700 text-white shadow-xs font-bold'
+                                    : ev.isExpiredMissed
+                                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200'
                                     : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                                 }`}
                               >
+                                {ev.isExpiredMissed && <Lock className="w-3 h-3 shrink-0" />}
                                 <span>Kelas {s.classId}</span>
-                                <span className={`text-[10px] font-mono ${isSelected ? 'text-blue-200' : 'text-slate-500'}`}>
+                                <span
+                                  className={`text-[10px] font-mono ${
+                                    isSelected
+                                      ? ev.isExpiredMissed
+                                        ? 'text-rose-200'
+                                        : 'text-blue-200'
+                                      : 'text-slate-500'
+                                  }`}
+                                >
                                   ({s.periodDisplay})
                                 </span>
                                 {isSubmitted ? (
                                   <span className="w-2 h-2 rounded-full bg-emerald-400" title="Sudah diabsen" />
+                                ) : ev.isExpiredMissed ? (
+                                  <span className="w-2 h-2 rounded-full bg-rose-500" title="TIDAK ADA DATA (Lewat Jam)" />
                                 ) : (
                                   <span className="w-2 h-2 rounded-full bg-amber-400" title="Belum diabsen" />
                                 )}
@@ -715,7 +821,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                 </div>
 
                 {/* Session Details Bar */}
-                {currentSchedule && (
+                {currentSchedule && currentWindowEval && (
                   <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs bg-slate-50/70 p-3 rounded-lg">
                     <div className="flex flex-wrap items-center gap-3 text-slate-600">
                       <span>
@@ -727,11 +833,14 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       </span>
                       <span>·</span>
                       <span>
-                        Waktu Sesi: <strong className="text-emerald-700 font-semibold">{currentSchedule.periodDisplay} ({currentSchedule.timeDisplay} WIB)</strong>
+                        Waktu Sesi:{' '}
+                        <strong className={isExpiredMissed ? 'text-rose-700 font-bold' : 'text-emerald-700 font-semibold'}>
+                          {currentSchedule.periodDisplay} ({currentWindowEval.startTime} - {currentWindowEval.endTime} WIB)
+                        </strong>
                       </span>
                       <span>·</span>
                       <span>
-                        Pengampu: <strong className="text-slate-900">{currentSchedule.teacherName}</strong>
+                        Jam Aplikasi: <strong className="font-mono text-slate-900">{currentClockLabel} WIB</strong>
                       </span>
                     </div>
 
@@ -739,18 +848,108 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       {existingSession ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-bold border border-emerald-200">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          Sudah disimpan: {new Date(existingSession.submittedAt).toLocaleTimeString()}
+                          Sudah disimpan: {new Date(existingSession.submittedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
+                        </span>
+                      ) : isExpiredMissed ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-100 text-rose-800 font-bold border border-rose-300">
+                          <Lock className="w-3.5 h-3.5 text-rose-600" />
+                          TIDAK ADA DATA · Lewat Batas {currentWindowEval.endTime} WIB
+                        </span>
+                      ) : currentWindowEval.status === 'ongoing' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-100 text-amber-800 font-bold border border-amber-200">
+                          <Clock className="w-3.5 h-3.5 text-amber-600" />
+                          Sisa {currentWindowEval.remainingMinutes ?? 0} menit s/d {currentWindowEval.endTime} WIB
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-100 text-amber-800 font-bold border border-amber-200">
-                          <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-                          Belum disimpan untuk tanggal ini
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-100 text-blue-800 font-bold border border-blue-200">
+                          <AlertCircle className="w-3.5 h-3.5 text-blue-600" />
+                          Batas input: {currentWindowEval.endTime} WIB
                         </span>
                       )}
                     </div>
                   </div>
                 )}
               </div>
+
+              {/* LOCK BANNER WHEN LESSON TIME HAS PASSED */}
+              {currentSchedule && currentWindowEval && isFormLocked && (
+                <div
+                  className={`rounded-xl p-4 border-2 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                    isExpiredMissed
+                      ? 'bg-rose-50 border-rose-300 text-rose-950'
+                      : 'bg-slate-100 border-slate-300 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                        isExpiredMissed
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-slate-700 text-white'
+                      }`}
+                    >
+                      <Lock className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-extrabold tracking-tight">
+                          {isExpiredMissed
+                            ? 'Input Absensi Terkunci — Lewat Jam Pembelajaran (TIDAK ADA DATA)'
+                            : 'Jam Pembelajaran Telah Berakhir — Presensi Terkunci (Sudah Tersimpan)'}
+                        </h3>
+                        {isExpiredMissed && (
+                          <span className="px-2 py-0.5 rounded bg-rose-700 text-white font-mono text-[10px] font-bold uppercase tracking-wider">
+                            TIDAK ADA DATA
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs leading-relaxed opacity-90">
+                        {isExpiredMissed ? (
+                          <>
+                            Batas waktu sesi <strong>Kelas {currentSchedule.classId} ({currentSchedule.subjectName})</strong> pada{' '}
+                            <strong className="font-mono">{selectedDate}</strong> ({currentSchedule.periodDisplay}, pukul{' '}
+                            <strong className="font-mono">{currentWindowEval.startTime} - {currentWindowEval.endTime} WIB</strong>) telah terlewati
+                            (jam aplikasi: <strong className="font-mono">{currentClockLabel} WIB</strong>). Input absensi tidak dapat dilakukan lagi, data absensi kelas otomatis tercatat{' '}
+                            <strong className="underline">TIDAK ADA DATA</strong>, dan status ini terpantau langsung oleh <strong>Kepala Sekolah</strong>.
+                          </>
+                        ) : (
+                          <>
+                            Presensi untuk sesi <strong>Kelas {currentSchedule.classId} ({currentSchedule.subjectName})</strong> telah tersimpan sebelum batas pukul{' '}
+                            <strong className="font-mono">{currentWindowEval.endTime} WIB</strong> dan kini dikunci otomatis karena jam pelajaran telah selesai.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {activeRole === 'admin_operator' && (
+                    <button
+                      type="button"
+                      onClick={() => setAdminUnlockOverride(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold shrink-0 cursor-pointer shadow-2xs"
+                    >
+                      <Unlock className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Koreksi Darurat (Admin)</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {currentSchedule && activeRole === 'admin_operator' && adminUnlockOverride && currentWindowEval?.isInputLocked && (
+                <div className="rounded-xl p-3 bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Unlock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Mode Koreksi Darurat Admin aktif — sesi ini sebenarnya telah melewati jam pelajaran ({currentWindowEval.endTime} WIB).</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAdminUnlockOverride(false)}
+                    className="px-2.5 py-1 bg-amber-200 hover:bg-amber-300 text-amber-950 rounded font-bold text-[11px] cursor-pointer"
+                  >
+                    Kunci Kembali
+                  </button>
+                </div>
+              )}
 
               {currentSchedule && (
                 <>
@@ -789,7 +988,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
               </div>
 
               {/* Quick Actions & Topic Input */}
-              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+              <div className={`bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3 ${isFormLocked ? 'opacity-75' : ''}`}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -798,9 +997,10 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                     <input
                       type="text"
                       value={topic}
+                      disabled={isFormLocked}
                       onChange={(e) => setTopic(e.target.value)}
                       placeholder="Contoh: Bab 4 Persamaan Linier & Asesmen Formatif"
-                      className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900"
+                      className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -811,9 +1011,10 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                     <input
                       type="text"
                       value={notes}
+                      disabled={isFormLocked}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="Contoh: Siswa aktif berdiskusi kelompok, tugas mandiri diserahkan"
-                      className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900"
+                      className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -823,22 +1024,25 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                     <span className="text-xs font-semibold text-slate-600 mr-1">Tandai Cepat:</span>
                     <button
                       type="button"
+                      disabled={isFormLocked}
                       onClick={() => handleMarkAll('Hadir')}
-                      className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-45 disabled:cursor-not-allowed border border-emerald-200 rounded transition-colors cursor-pointer"
                     >
                       Semua Hadir
                     </button>
                     <button
                       type="button"
+                      disabled={isFormLocked}
                       onClick={() => handleMarkAll('Sakit')}
-                      className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed border border-blue-200 rounded transition-colors cursor-pointer"
                     >
                       Semua Sakit
                     </button>
                     <button
                       type="button"
+                      disabled={isFormLocked}
                       onClick={() => handleMarkAll('Izin')}
-                      className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed border border-amber-200 rounded transition-colors cursor-pointer"
                     >
                       Semua Izin
                     </button>
@@ -846,11 +1050,22 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
                   <button
                     type="button"
+                    disabled={isFormLocked}
                     onClick={handleSave}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold shadow-xs transition-colors ${
+                      isFormLocked
+                        ? 'bg-rose-100 text-rose-700 border border-rose-300 cursor-not-allowed'
+                        : 'bg-blue-700 hover:bg-blue-800 text-white cursor-pointer'
+                    }`}
                   >
-                    <Save className="w-4 h-4" />
-                    <span>Simpan Presensi Kelas {currentSchedule?.classId}</span>
+                    {isFormLocked ? <Lock className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                    <span>
+                      {isExpiredMissed
+                        ? 'Terkunci · TIDAK ADA DATA (Lewat Jam)'
+                        : isFormLocked
+                        ? 'Terkunci · Jam Pelajaran Selesai'
+                        : `Simpan Presensi Kelas ${currentSchedule?.classId}`}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -954,8 +1169,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                 <button
                                   key={stt}
                                   type="button"
+                                  disabled={isFormLocked}
                                   onClick={() => handleStatusChange(st.id, stt)}
-                                  className={`py-1.5 sm:py-2 px-1 text-center rounded-lg text-xs font-semibold cursor-pointer transition-all ${activeClass}`}
+                                  className={`py-1.5 sm:py-2 px-1 text-center rounded-lg text-xs font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${activeClass}`}
                                 >
                                   <span className="block leading-tight">{stt}</span>
                                   <span className="text-[10px] opacity-75 font-mono">({stt[0]})</span>
@@ -969,10 +1185,15 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         <div className="space-y-1 pt-1">
                           <input
                             type="text"
+                            disabled={isFormLocked}
                             value={currentNote}
                             onChange={(e) => handleStudentNoteChange(st.id, e.target.value)}
-                            placeholder="Catatan siswa (Ketik 'membolos' untuk sanksi poin)..."
-                            className={`w-full px-3 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 ${
+                            placeholder={
+                              isExpiredMissed
+                                ? 'Input terkunci — sesi lewat jam pembelajaran (TIDAK ADA DATA)'
+                                : "Catatan siswa (Ketik 'membolos' untuk sanksi poin)..."
+                            }
+                            className={`w-full px-3 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                               isTruant
                                 ? 'border-rose-400 bg-rose-50/80 text-rose-900 focus:ring-rose-500 font-medium'
                                 : 'border-slate-300 bg-slate-50/60 text-slate-900 focus:ring-blue-600'
@@ -1038,8 +1259,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                     <button
                                       key={stt}
                                       type="button"
+                                      disabled={isFormLocked}
                                       onClick={() => handleStatusChange(st.id, stt)}
-                                      className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${activeClass}`}
+                                      className={`px-2.5 py-1 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${activeClass}`}
                                     >
                                       {stt === 'Hadir' ? 'Hadir (H)' : stt === 'Sakit' ? 'Sakit (S)' : stt === 'Izin' ? 'Izin (I)' : 'Alpa (A)'}
                                     </button>
@@ -1051,10 +1273,15 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                               <div className="space-y-1">
                                 <input
                                   type="text"
+                                  disabled={isFormLocked}
                                   value={currentNote}
                                   onChange={(e) => handleStudentNoteChange(st.id, e.target.value)}
-                                  placeholder="Keterangan siswa (Ketik 'membolos' untuk sanksi poin otomatis)..."
-                                  className={`w-full px-2.5 py-1 text-xs border rounded-lg focus:outline-none focus:ring-1 ${
+                                  placeholder={
+                                    isExpiredMissed
+                                      ? 'Terkunci — sesi lewat jam pelajaran (TIDAK ADA DATA)'
+                                      : "Keterangan siswa (Ketik 'membolos' untuk sanksi poin otomatis)..."
+                                  }
+                                  className={`w-full px-2.5 py-1 text-xs border rounded-lg focus:outline-none focus:ring-1 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                     isTruant
                                       ? 'border-rose-400 bg-rose-50/60 text-rose-900 focus:ring-rose-500 font-medium'
                                       : 'border-slate-300 bg-white text-slate-900 focus:ring-blue-600'
@@ -1111,6 +1338,43 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
               </div>
             )}
           </div>
+
+          {/* Missed / Expired Today Alert in Recap Tab */}
+          {todayMissedSessions.length > 0 && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 space-y-2 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-rose-900 font-bold text-xs">
+                  <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    Sesi Lewat Jam Pelajaran Hari Ini — Tercatat TIDAK ADA DATA ({todayMissedSessions.length} Sesi)
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-rose-700 text-white">
+                  TERPANTAU KEPSEK
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {todayMissedSessions.map(({ schedule, evaluation }) => (
+                  <div
+                    key={schedule.id}
+                    className="p-2.5 rounded-lg bg-white border border-rose-200 text-xs flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
+                        Kelas {schedule.classId} · {schedule.subjectName}
+                      </p>
+                      <p className="text-[11px] text-slate-600 font-mono truncate">
+                        {schedule.periodDisplay} ({evaluation.startTime}-{evaluation.endTime} WIB) · {schedule.teacherName}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 font-mono text-[10px] font-extrabold shrink-0">
+                      TIDAK ADA DATA
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
             {filteredSessions.length === 0 ? (
