@@ -12,6 +12,7 @@ import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
+import { computeDeduplicatedStudentAttendance } from '../../utils/attendancePolicyHelper';
 
 export const ReportsView: React.FC = () => {
   const {
@@ -131,19 +132,13 @@ export const ReportsView: React.FC = () => {
   const reportRows = useMemo(() => {
     const classSessions = attendanceSessions.filter((s) => s.classId === selectedClass);
     return classStudents.map((st, idx) => {
-      // Attendance
-      let h = 0,
-        s = 0,
-        i = 0,
-        a = 0;
-      classSessions.forEach((ses) => {
-        const stt = ses.records[st.id];
-        if (stt === 'Hadir') h++;
-        else if (stt === 'Sakit') s++;
-        else if (stt === 'Izin') i++;
-        else if (stt === 'Alpa') a++;
-      });
-      const totalAtt = h + s + i + a;
+      // Attendance (deduplicated per day/slot across Walas + Jam Ke-1 Alpa)
+      const agg = computeDeduplicatedStudentAttendance(st.id, classSessions);
+      const h = agg.hadir;
+      const s = agg.sakit;
+      const i = agg.izin;
+      const a = agg.alpa;
+      const totalAtt = agg.totalDays;
       const attPct = totalAtt > 0 ? `${Math.round((h / totalAtt) * 100)}%` : '-';
 
       // Grades

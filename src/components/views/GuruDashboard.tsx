@@ -37,6 +37,7 @@ import {
   normalizePicketPeriodLabel,
   SCHOOL_DAYS,
 } from '../../utils/schoolBellSchedule';
+import { isKbmJournalSession } from '../../utils/attendancePolicyHelper';
 
 const DAYS_LIST = SCHOOL_DAYS;
 
@@ -136,6 +137,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
     return daySchedules.filter((sch) => {
       const done = attendanceSessions.some(
         (ses) =>
+          isKbmJournalSession(ses) &&
           ses.date === todayDateStr &&
           (ses.scheduleId === sch.id ||
             sch.allScheduleIds.includes(ses.scheduleId) ||
@@ -183,7 +185,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <CheckSquare className="w-4 h-4" />
-            <span>Isi Presensi KBM</span>
+            <span>Isi Jurnal KBM</span>
           </button>
         </div>
       </div>

@@ -6,6 +6,9 @@ import {
   Subject,
   ScheduleItem,
   AttendanceSession,
+  AttendanceStatus,
+  Period1AlpaMeta,
+  WalasAttendanceSlot,
   StudentGrade,
   DailyScoreRecord,
   AttitudeAssessment,
@@ -44,6 +47,13 @@ import {
   playNotificationChime,
   registerNotificationServiceWorker,
 } from '../utils/browserNotification';
+import {
+  getWalasDailyScheduleId,
+  getWalasSlotForLesson,
+  isKbmJournalSession,
+  isWalasDailySession,
+} from '../utils/attendancePolicyHelper';
+import { getIndonesianDayFromDate } from '../utils/attendanceDeadlineHelper';
 
 interface ScheduleConflict {
   hasConflict: boolean;
@@ -118,6 +128,16 @@ interface SchoolContextType {
 
   attendanceSessions: AttendanceSession[];
   saveAttendanceSession: (session: Omit<AttendanceSession, 'id' | 'submittedAt'>) => void;
+  saveWalasDailyAttendance: (params: {
+    classId: string;
+    date: string;
+    slot: WalasAttendanceSlot;
+    walasCode: string;
+    walasName: string;
+    records: Record<string, AttendanceStatus>;
+    walasNotes?: Record<string, string>;
+    notes?: string;
+  }) => void;
   deleteAttendanceSession: (id: string) => void;
   getAttendanceForSchedule: (scheduleId: string, date: string) => AttendanceSession | undefined;
 
@@ -1464,30 +1484,332 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { added };
   };
 
-  // Attendance (functional updater + collision-proof ID so concurrent teacher uploads never overwrite each other)
-  const saveAttendanceSession = (sessionData: Omit<AttendanceSession, 'id' | 'submittedAt'>) => {
+  // Wali Kelas Daily Attendance (Sakit/Izin from personal chat; unmarked students auto-saved as Hadir)
+  const saveWalasDailyAttendance = (params: {
+    classId: string;
+    date: string;
+    slot: WalasAttendanceSlot;
+    walasCode: string;
+    walasName: string;
+    records: Record<string, AttendanceStatus>;
+    walasNotes?: Record<string, string>;
+    notes?: string;
+  }) => {
     const now = new Date().toISOString();
+    const cleanClass = params.classId.trim().toUpperCase();
+    const cleanDate = params.date.trim().slice(0, 10);
+    const scheduleId = getWalasDailyScheduleId(cleanClass, params.slot);
+    const slotTitle =
+      params.slot === 'jumat_sesi_2'
+        ? 'Absensi Harian Wali Kelas (Jumat Sesi 2 · 13.00-15.00)'
+        : params.slot === 'jumat_sesi_1'
+        ? 'Absensi Harian Wali Kelas (Jumat Sesi 1 · 06.00-10.00)'
+        : 'Absensi Harian Wali Kelas (06.00-10.00)';
+
+    const classStudentsList = students.filter(
+      (s) => s.classId.trim().toUpperCase() === cleanClass
+    );
+
     setAttendanceSessions((prev) => {
       const existingIdx = prev.findIndex(
-        (a) => a.scheduleId === sessionData.scheduleId && a.date === sessionData.date
+        (a) => a.scheduleId === scheduleId && a.date === cleanDate
       );
-      if (existingIdx >= 0) {
-        const next = [...prev];
-        next[existingIdx] = {
-          ...next[existingIdx],
-          ...sessionData,
-          submittedAt: now,
-        };
-        return next;
-      }
-      const newSession: AttendanceSession = {
-        ...sessionData,
-        id: generateUniqueRecordId('ATT_SES'),
-        submittedAt: now,
+      const existing = existingIdx >= 0 ? prev[existingIdx] : undefined;
+
+      // Ensure every student in the class has an explicit status (default = Hadir)
+      const normalizedRecords: Record<string, AttendanceStatus> = {};
+      const nextP1Meta: Record<string, Period1AlpaMeta> = {
+        ...(existing?.period1AlpaByTeacher || {}),
       };
-      return [newSession, ...prev];
+
+      classStudentsList.forEach((st) => {
+        const chosen = params.records[st.id] || 'Hadir';
+        normalizedRecords[st.id] = chosen;
+        // If Wali Kelas updates student to Sakit, Izin, or Hadir, clear any earlier Jam Ke-1 Alpa badge
+        if (chosen !== 'Alpa' && nextP1Meta[st.id]) {
+          delete nextP1Meta[st.id];
+        }
+      });
+
+      // Preserve any extra student keys passed in params.records
+      Object.entries(params.records).forEach(([stId, stt]) => {
+        if (!normalizedRecords[stId]) {
+          normalizedRecords[stId] = stt || 'Hadir';
+        }
+      });
+
+      const cleanWalasNotes: Record<string, string> = {};
+      if (params.walasNotes) {
+        Object.entries(params.walasNotes).forEach(([stId, txt]) => {
+          const trimmed = (txt || '').trim();
+          if (trimmed) cleanWalasNotes[stId] = trimmed;
+        });
+      }
+
+      const walasSessionPayload: AttendanceSession = {
+        id: existing?.id || generateUniqueRecordId('WALAS_ATT'),
+        scheduleId,
+        date: cleanDate,
+        classId: cleanClass,
+        subjectCode: 'ABSEN_WALAS',
+        subjectName: slotTitle,
+        teacherCode: params.walasCode || 'WALAS',
+        teacherName: params.walasName || 'Wali Kelas',
+        period: params.slot === 'jumat_sesi_2' ? 6 : 0,
+        topic: slotTitle,
+        submittedAt: now,
+        records: normalizedRecords,
+        notes: params.notes || '',
+        studentNotes: cleanWalasNotes,
+        walasNotes: cleanWalasNotes,
+        sessionKind: 'walas_daily',
+        walasSlot: params.slot,
+        period1AlpaByTeacher:
+          Object.keys(nextP1Meta).length > 0 ? nextP1Meta : undefined,
+      };
+
+      const nextList = [...prev];
+      if (existingIdx >= 0) {
+        nextList[existingIdx] = walasSessionPayload;
+      } else {
+        nextList.unshift(walasSessionPayload);
+      }
+
+      // Propagate updated Wali Kelas Sakit/Izin/Hadir into any existing KBM sessions for the same class, date, & slot
+      const dayName = getIndonesianDayFromDate(cleanDate);
+      return nextList.map((ses) => {
+        if (
+          !isKbmJournalSession(ses) ||
+          ses.classId.trim().toUpperCase() !== cleanClass ||
+          ses.date.trim().slice(0, 10) !== cleanDate
+        ) {
+          return ses;
+        }
+        const sesSlot = getWalasSlotForLesson(dayName, ses.period || 1);
+        if (sesSlot !== params.slot) return ses;
+
+        const mergedRecords = { ...ses.records };
+        Object.entries(normalizedRecords).forEach(([stId, stt]) => {
+          // Always sync Sakit/Izin from Wali Kelas; also sync Hadir if student wasn't Jam-1 Alpa
+          if (stt === 'Sakit' || stt === 'Izin' || stt === 'Alpa') {
+            mergedRecords[stId] = stt;
+          } else if (stt === 'Hadir' && !nextP1Meta[stId]) {
+            mergedRecords[stId] = 'Hadir';
+          }
+        });
+        return {
+          ...ses,
+          records: mergedRecords,
+        };
+      });
     });
-    logAction('Simpan Presensi Kelas', 'Absensi', `Presensi Kelas ${sessionData.classId} (${sessionData.subjectName}) tanggal ${sessionData.date} berhasil disimpan.`);
+
+    const countS = Object.values(params.records).filter((v) => v === 'Sakit').length;
+    const countI = Object.values(params.records).filter((v) => v === 'Izin').length;
+    const countA = Object.values(params.records).filter((v) => v === 'Alpa').length;
+    logAction(
+      'Simpan Absensi Harian Wali Kelas',
+      'Absensi',
+      `Wali Kelas ${cleanClass} (${params.walasName}) menyimpan absensi ${cleanDate}: ${countS} Sakit, ${countI} Izin, ${countA} Alpa (lainnya otomatis Hadir).`
+    );
+  };
+
+  // Attendance / Jurnal KBM (functional updater + collision-proof ID + automatic Period-1 Alpa propagation to Wali Kelas & subsequent periods)
+  const saveAttendanceSession = (sessionData: Omit<AttendanceSession, 'id' | 'submittedAt'>) => {
+    const now = new Date().toISOString();
+    const cleanClass = sessionData.classId.trim().toUpperCase();
+    const cleanDate = sessionData.date.trim().slice(0, 10);
+    const isKbm = !isWalasDailySession(sessionData as AttendanceSession);
+    const isPeriod1 = isKbm && sessionData.period === 1;
+    const dayName = getIndonesianDayFromDate(cleanDate);
+    const targetSlot = getWalasSlotForLesson(dayName, sessionData.period || 1);
+    const walasScheduleId = getWalasDailyScheduleId(cleanClass, targetSlot);
+    const classStudentsList = students.filter(
+      (s) => s.classId.trim().toUpperCase() === cleanClass
+    );
+    const matchedClass = classes.find(
+      (c) => c.classId.trim().toUpperCase() === cleanClass
+    );
+
+    setAttendanceSessions((prev) => {
+      const nextList = [...prev];
+      const existingIdx = nextList.findIndex(
+        (a) => a.scheduleId === sessionData.scheduleId && a.date === cleanDate
+      );
+
+      // Build Period-1 Alpa metadata map when Jam Ke-1 teacher marks Tanpa Keterangan
+      let period1MetaForSession: Record<string, Period1AlpaMeta> | undefined =
+        sessionData.period1AlpaByTeacher;
+
+      if (isPeriod1) {
+        const walasExisting = nextList.find(
+          (a) => a.scheduleId === walasScheduleId && a.date === cleanDate
+        );
+        const computedMeta: Record<string, Period1AlpaMeta> = {};
+        Object.entries(sessionData.records || {}).forEach(([stId, stt]) => {
+          const walasStt = walasExisting?.records?.[stId];
+          // Only tag as Jam Ke-1 Guru Mapel Alpa if student is NOT Sakit/Izin from Wali Kelas
+          if (stt === 'Alpa' && walasStt !== 'Sakit' && walasStt !== 'Izin') {
+            computedMeta[stId] =
+              sessionData.period1AlpaByTeacher?.[stId] || {
+                teacherName: sessionData.teacherName,
+                teacherCode: sessionData.teacherCode,
+                subjectName: sessionData.subjectName,
+                markedAt: now,
+                note: sessionData.studentNotes?.[stId] || 'Tanpa Keterangan di Jam Ke-1',
+              };
+          }
+        });
+        period1MetaForSession =
+          Object.keys(computedMeta).length > 0 ? computedMeta : undefined;
+      }
+
+      const savedKbmSession: AttendanceSession =
+        existingIdx >= 0
+          ? {
+              ...nextList[existingIdx],
+              ...sessionData,
+              date: cleanDate,
+              classId: cleanClass,
+              sessionKind: sessionData.sessionKind || 'kbm_journal',
+              period1AlpaByTeacher: period1MetaForSession,
+              submittedAt: now,
+            }
+          : {
+              ...sessionData,
+              date: cleanDate,
+              classId: cleanClass,
+              sessionKind: sessionData.sessionKind || 'kbm_journal',
+              period1AlpaByTeacher: period1MetaForSession,
+              id: generateUniqueRecordId('ATT_SES'),
+              submittedAt: now,
+            };
+
+      if (existingIdx >= 0) {
+        nextList[existingIdx] = savedKbmSession;
+      } else {
+        nextList.unshift(savedKbmSession);
+      }
+
+      // If Jam Ke-1 Guru Mapel saved, auto-sync Alpa (Tanpa Keterangan) & default Hadir into Wali Kelas daily record
+      // AND propagate Alpa to all subsequent KBM sessions of this class on this date!
+      if (isPeriod1) {
+        const walasIdx = nextList.findIndex(
+          (a) => a.scheduleId === walasScheduleId && a.date === cleanDate
+        );
+        const existingWalas = walasIdx >= 0 ? nextList[walasIdx] : undefined;
+
+        const mergedWalasRecords: Record<string, AttendanceStatus> = {
+          ...(existingWalas?.records || {}),
+        };
+        const mergedWalasP1Meta: Record<string, Period1AlpaMeta> = {
+          ...(existingWalas?.period1AlpaByTeacher || {}),
+        };
+
+        // Ensure every student in the class has a baseline status in Wali Kelas data (default Hadir)
+        classStudentsList.forEach((st) => {
+          const existingWalasStatus = existingWalas?.records?.[st.id];
+          // Never override Wali Kelas Sakit / Izin
+          if (existingWalasStatus === 'Sakit' || existingWalasStatus === 'Izin') {
+            mergedWalasRecords[st.id] = existingWalasStatus;
+            delete mergedWalasP1Meta[st.id];
+            return;
+          }
+
+          const p1Status = sessionData.records?.[st.id];
+          if (p1Status === 'Alpa') {
+            mergedWalasRecords[st.id] = 'Alpa';
+            mergedWalasP1Meta[st.id] = period1MetaForSession?.[st.id] || {
+              teacherName: sessionData.teacherName,
+              teacherCode: sessionData.teacherCode,
+              subjectName: sessionData.subjectName,
+              markedAt: now,
+              note: sessionData.studentNotes?.[st.id] || 'Tanpa Keterangan di Jam Ke-1',
+            };
+          } else {
+            // If previously marked Alpa by a Period-1 teacher and now corrected back to Hadir
+            if (mergedWalasP1Meta[st.id]) {
+              delete mergedWalasP1Meta[st.id];
+              mergedWalasRecords[st.id] = 'Hadir';
+            } else if (!mergedWalasRecords[st.id]) {
+              mergedWalasRecords[st.id] = 'Hadir';
+            }
+          }
+        });
+
+        const slotTitle =
+          targetSlot === 'jumat_sesi_1'
+            ? 'Absensi Harian Wali Kelas (Jumat Sesi 1 · 06.00-10.00)'
+            : 'Absensi Harian Wali Kelas (06.00-10.00)';
+
+        const updatedWalasSession: AttendanceSession = existingWalas
+          ? {
+              ...existingWalas,
+              records: mergedWalasRecords,
+              period1AlpaByTeacher:
+                Object.keys(mergedWalasP1Meta).length > 0 ? mergedWalasP1Meta : undefined,
+              submittedAt: existingWalas.submittedAt || now,
+            }
+          : {
+              id: generateUniqueRecordId('WALAS_ATT'),
+              scheduleId: walasScheduleId,
+              date: cleanDate,
+              classId: cleanClass,
+              subjectCode: 'ABSEN_WALAS',
+              subjectName: slotTitle,
+              teacherCode: matchedClass?.homeroomTeacherId || 'WALAS',
+              teacherName:
+                matchedClass?.homeroomTeacherName || `Wali Kelas ${cleanClass}`,
+              period: 0,
+              topic: `${slotTitle} (Otomatis Hadir & Sinkron Jam Ke-1)`,
+              submittedAt: now,
+              records: mergedWalasRecords,
+              notes: 'Otomatis terekap dari kehadiran kelas & verifikasi Jam Ke-1.',
+              studentNotes: {},
+              walasNotes: {},
+              sessionKind: 'walas_daily',
+              walasSlot: targetSlot,
+              period1AlpaByTeacher:
+                Object.keys(mergedWalasP1Meta).length > 0 ? mergedWalasP1Meta : undefined,
+            };
+
+        if (walasIdx >= 0) {
+          nextList[walasIdx] = updatedWalasSession;
+        } else {
+          nextList.unshift(updatedWalasSession);
+        }
+
+        // Propagate Period-1 Alpa status to any already-submitted later KBM sessions on the same class & date
+        for (let i = 0; i < nextList.length; i++) {
+          const ses = nextList[i];
+          if (
+            isKbmJournalSession(ses) &&
+            ses.id !== savedKbmSession.id &&
+            ses.classId.trim().toUpperCase() === cleanClass &&
+            ses.date.trim().slice(0, 10) === cleanDate &&
+            (ses.period || 1) > 1
+          ) {
+            const propagatedRecords = { ...ses.records };
+            Object.entries(mergedWalasRecords).forEach(([stId, stt]) => {
+              if (stt === 'Sakit' || stt === 'Izin' || stt === 'Alpa') {
+                propagatedRecords[stId] = stt;
+              } else if (stt === 'Hadir' && propagatedRecords[stId] === 'Alpa') {
+                propagatedRecords[stId] = 'Hadir';
+              }
+            });
+            nextList[i] = { ...ses, records: propagatedRecords };
+          }
+        }
+      }
+
+      return nextList;
+    });
+
+    logAction(
+      isPeriod1 ? 'Simpan Jurnal KBM & Verifikasi Jam Ke-1' : 'Simpan Jurnal KBM',
+      'Absensi',
+      `Jurnal KBM Kelas ${cleanClass} (${sessionData.subjectName} · Jam Ke-${sessionData.period}) tanggal ${cleanDate} berhasil disimpan.`
+    );
   };
 
   const getAttendanceForSchedule = (scheduleId: string, date: string) => {
@@ -3042,6 +3364,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         importSchedulesBatch,
         attendanceSessions,
         saveAttendanceSession,
+        saveWalasDailyAttendance,
         deleteAttendanceSession,
         getAttendanceForSchedule,
         grades,

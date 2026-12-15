@@ -26,6 +26,7 @@ import {
   getIndonesianDayName,
 } from '../../utils/teacherScheduleHelper';
 import { formatJamKeDisplay, getBellSlotByLabel } from '../../utils/schoolBellSchedule';
+import { computeDeduplicatedStudentAttendance } from '../../utils/attendancePolicyHelper';
 
 export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
@@ -73,18 +74,17 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
   const maleCount = classStudents.filter((s) => s.gender === 'L').length;
   const femaleCount = classStudents.filter((s) => s.gender === 'P').length;
 
-  // Attendance stats for this class (real data only)
+  // Attendance stats for this class (deduplicated per day/slot across Walas + Jam Ke-1 Alpa)
   const classSessions = myClassId ? attendanceSessions.filter((s) => s.classId === myClassId) : [];
   let totalH = 0;
   let totalA = 0;
   let totalAll = 0;
 
-  classSessions.forEach((ses) => {
-    Object.values(ses.records).forEach((st) => {
-      totalAll++;
-      if (st === 'Hadir') totalH++;
-      if (st === 'Alpa') totalA++;
-    });
+  classStudents.forEach((st) => {
+    const agg = computeDeduplicatedStudentAttendance(st.id, classSessions);
+    totalH += agg.hadir;
+    totalA += agg.alpa;
+    totalAll += agg.totalDays;
   });
 
   const attendancePercent = totalAll > 0 ? Math.round((totalH / totalAll) * 100) : null;
@@ -158,10 +158,10 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => onNavigate('wali_attendance')}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer border border-white/20"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
             <CheckSquare className="w-3.5 h-3.5" />
-            <span>Rekap Kehadiran</span>
+            <span>Input Absensi Harian</span>
           </button>
           <button
             onClick={() => onNavigate('wali_binaan_report')}

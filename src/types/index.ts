@@ -209,6 +209,17 @@ export interface AttendanceRecord {
   notes?: string;
 }
 
+export type AttendanceSessionKind = 'walas_daily' | 'kbm_journal';
+export type WalasAttendanceSlot = 'pagi' | 'jumat_sesi_1' | 'jumat_sesi_2';
+
+export interface Period1AlpaMeta {
+  teacherName: string;
+  teacherCode: string;
+  subjectName: string;
+  markedAt: string;
+  note?: string;
+}
+
 export interface AttendanceSession {
   id: string;
   scheduleId: string;
@@ -224,6 +235,14 @@ export interface AttendanceSession {
   records: Record<string, AttendanceStatus>; // studentId -> status
   notes?: string;
   studentNotes?: Record<string, string>; // studentId -> specific note e.g. 'Membolos jam ke-2'
+  /** 'walas_daily' = Absensi Resmi Harian oleh Wali Kelas; 'kbm_journal' (default) = Jurnal KBM Guru Mapel */
+  sessionKind?: AttendanceSessionKind;
+  /** Slot waktu absensi Wali Kelas (Senin-Kamis 'pagi'; Jumat 'jumat_sesi_1' / 'jumat_sesi_2') */
+  walasSlot?: WalasAttendanceSlot;
+  /** Keterangan Sakit/Izin per siswa dari Wali Kelas (misal dari chat pribadi siswa/orang tua) */
+  walasNotes?: Record<string, string>;
+  /** Metadata siswa yang ditandai Tanpa Keterangan (Alpa) oleh Guru Mapel Jam Ke-1 */
+  period1AlpaByTeacher?: Record<string, Period1AlpaMeta>;
 }
 
 export interface DailyScoreRecord {

@@ -23,6 +23,7 @@ import {
   getIndonesianDayFromDate,
   getLocalISODate,
 } from '../../utils/attendanceDeadlineHelper';
+import { computeDeduplicatedStudentAttendance } from '../../utils/attendancePolicyHelper';
 
 export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
   const {
@@ -54,21 +55,22 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
   const totalSubjects = subjects.length;
   const totalSchedules = schedules.length;
 
-  // Today's attendance sessions
+  // Today's attendance sessions (deduplicated per student across Walas daily + Jam Ke-1 Alpa)
   const todaysSessions = attendanceSessions.filter((s) => s.date === today);
   let totalHadir = 0;
   let totalSakit = 0;
   let totalIzin = 0;
   let totalAlpa = 0;
 
-  todaysSessions.forEach((ses) => {
-    Object.values(ses.records).forEach((st) => {
-      if (st === 'Hadir') totalHadir++;
-      else if (st === 'Sakit') totalSakit++;
-      else if (st === 'Izin') totalIzin++;
-      else if (st === 'Alpa') totalAlpa++;
+  if (todaysSessions.length > 0) {
+    students.forEach((st) => {
+      const agg = computeDeduplicatedStudentAttendance(st.id, todaysSessions);
+      totalHadir += agg.hadir;
+      totalSakit += agg.sakit;
+      totalIzin += agg.izin;
+      totalAlpa += agg.alpa;
     });
-  });
+  }
 
   const totalAbsenEntries = totalHadir + totalSakit + totalIzin + totalAlpa;
   const studentAttendanceRate =

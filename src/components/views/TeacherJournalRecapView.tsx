@@ -35,6 +35,7 @@ import {
   matchesJournalPeriod,
   summarizeAttendanceSession,
 } from '../../utils/journalExportPdf';
+import { isKbmJournalSession } from '../../utils/attendancePolicyHelper';
 
 interface TeacherJournalRecapViewProps {
   onNavigate?: (menuId: string) => void;
@@ -76,13 +77,15 @@ export const TeacherJournalRecapView: React.FC<TeacherJournalRecapViewProps> = (
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Strictly scope attendanceSessions to the logged-in teacher
+  // Strictly scope attendanceSessions to KBM journal records of the logged-in teacher
   const scopedSessions = useMemo(() => {
-    const sorted = [...attendanceSessions].sort((a, b) => {
-      const dateCmp = (b.date || '').localeCompare(a.date || '');
-      if (dateCmp !== 0) return dateCmp;
-      return (b.period || 0) - (a.period || 0);
-    });
+    const sorted = [...attendanceSessions]
+      .filter((ses) => isKbmJournalSession(ses))
+      .sort((a, b) => {
+        const dateCmp = (b.date || '').localeCompare(a.date || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.period || 0) - (a.period || 0);
+      });
 
     if (!isTeacherRole) return sorted;
 

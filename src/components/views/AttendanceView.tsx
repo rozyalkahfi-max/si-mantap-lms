@@ -1,24 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  CheckSquare,
-  Users,
   Calendar,
   Save,
   CheckCircle2,
   Clock,
-  Sparkles,
   BookOpen,
   AlertCircle,
   FileSpreadsheet,
-  Filter,
-  Check,
   CalendarDays,
   ShieldCheck,
-  ChevronRight,
-  Info,
-  UserCheck,
   Lock,
   Unlock,
+  AlertTriangle,
+  Info,
+  UserX,
+  UserCheck,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
@@ -32,7 +28,6 @@ import {
 import {
   resolveTeacherProfile,
   getTeacherConsolidatedSchedules,
-  getTeacherTaughtClasses,
   normalizePersonName,
 } from '../../utils/teacherScheduleHelper';
 import {
@@ -40,15 +35,26 @@ import {
   formatClockHHMM,
   getLocalISODate,
 } from '../../utils/attendanceDeadlineHelper';
+import {
+  getWalasSlotForLesson,
+  isFirstPeriodLesson,
+  isKbmJournalSession,
+  resolveClassDailyAttendance,
+} from '../../utils/attendancePolicyHelper';
+
+const QUICK_VIOLATION_CHIPS = [
+  { label: 'Membolos (+15)', text: 'Membolos saat jam pelajaran berlangsung' },
+  { label: 'Keluar Tanpa Izin (+10)', text: 'Keluar kelas tanpa izin guru saat KBM' },
+  { label: 'Mengganggu KBM (+5)', text: 'Ribut / mengganggu ketertiban pembelajaran di kelas' },
+];
 
 export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ initialTab = 'input' }) => {
   const {
     schedules,
     students,
-    classes,
     teachers,
-    subjects,
     attendanceSessions,
+    violations,
     saveAttendanceSession,
     addViolation,
     settings,
@@ -59,7 +65,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   const isAdminOrKepsek = activeRole === 'admin_operator' || activeRole === 'kepala_sekolah';
   const isTeacher = !isAdminOrKepsek;
 
-  // High-precision teacher resolution (never defaults to G01)
+  // High-precision teacher resolution
   const teacherProfile = useMemo(() => {
     return resolveTeacherProfile(currentUser, teachers);
   }, [currentUser, teachers]);
@@ -68,7 +74,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   const teacherName = teacherProfile.teacherName || currentUser?.name || '';
   const teacherMasterSubject = teacherProfile.subject || currentUser?.subject || '';
 
-  // Admin filter state: allow admin/kepsek to filter by teacher or view all
+  // Admin filter state
   const [adminTeacherFilter, setAdminTeacherFilter] = useState<string>('all');
 
   // Strict isolation: Guru can ONLY see their own schedules from system data
@@ -77,7 +83,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       return getTeacherConsolidatedSchedules(schedules, currentUser, teachers);
     }
 
-    // Admin / Kepsek view
     if (adminTeacherFilter !== 'all') {
       const filtered = schedules.filter((s) => s.teacherCode.toLowerCase() === adminTeacherFilter.toLowerCase());
       return consolidateScheduleItems(filtered);
@@ -85,7 +90,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     return consolidateScheduleItems(schedules);
   }, [schedules, isTeacher, currentUser, teachers, adminTeacherFilter]);
 
-  // List of taught subjects for the active teacher (strictly their own subjects!)
   const taughtSubjects = useMemo(() => {
     const map = new Map<string, { code: string; name: string }>();
     availableConsolidatedSchedules.forEach((s) => {
@@ -93,36 +97,28 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
         map.set(s.subjectCode, { code: s.subjectCode, name: s.subjectName });
       }
     });
-    // Fallback to master subject if schedule not populated yet
     if (map.size === 0 && teacherMasterSubject) {
       map.set(teacherMasterSubject, { code: teacherMasterSubject, name: teacherMasterSubject });
     }
     return Array.from(map.values());
   }, [availableConsolidatedSchedules, teacherMasterSubject]);
 
-  // Auto-selected primary subject
   const primarySubjectName = useMemo(() => {
-    if (taughtSubjects.length > 0) {
-      return taughtSubjects[0].name;
-    }
+    if (taughtSubjects.length > 0) return taughtSubjects[0].name;
     return teacherMasterSubject || 'Mata Pelajaran';
   }, [taughtSubjects, teacherMasterSubject]);
 
-  // Unique classes taught by this teacher
   const taughtClassIds = useMemo(() => {
     return Array.from(new Set(availableConsolidatedSchedules.map((s) => s.classId))).sort();
   }, [availableConsolidatedSchedules]);
 
-  // Live app clock (ticks every 15s so deadline lock triggers automatically when lesson ends)
+  // Live app clock (ticks every 15s so deadline lock triggers automatically)
   const [now, setNow] = useState<Date>(() => new Date());
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNow(new Date());
-    }, 15000);
+    const timer = window.setInterval(() => setNow(new Date()), 15000);
     return () => window.clearInterval(timer);
   }, []);
 
-  // Date selection: check for target date from dashboard or default to today (local timezone)
   const today = getLocalISODate(now);
   const currentClockLabel = formatClockHHMM(now);
   const [selectedDate, setSelectedDate] = useState<string>(() => {
@@ -134,7 +130,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   });
   const [adminUnlockOverride, setAdminUnlockOverride] = useState(false);
 
-  // Calculate day name in Indonesian from selectedDate
   const getDayName = (dateStr: string): string => {
     try {
       const d = new Date(dateStr + 'T00:00:00');
@@ -146,26 +141,19 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   };
 
   const selectedDayName = useMemo(() => getDayName(selectedDate), [selectedDate]);
-
-  // Subject filter (for teachers with multiple subjects, defaults to 'all' or single subject)
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
-  const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
 
-  // Filter schedules matching the current subject and class filters
   const filteredConsolidatedSchedules = useMemo(() => {
     return availableConsolidatedSchedules.filter((s) => {
       if (selectedSubjectFilter !== 'all' && s.subjectCode !== selectedSubjectFilter) return false;
-      if (selectedClassFilter !== 'all' && s.classId !== selectedClassFilter) return false;
       return true;
     });
-  }, [availableConsolidatedSchedules, selectedSubjectFilter, selectedClassFilter]);
+  }, [availableConsolidatedSchedules, selectedSubjectFilter]);
 
-  // Schedules that match the selected day (e.g. Senin)
   const schedulesOnSelectedDay = useMemo(() => {
     return filteredConsolidatedSchedules.filter((s) => s.day === selectedDayName);
   }, [filteredConsolidatedSchedules, selectedDayName]);
 
-  // Schedule ID selection
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>(() => {
     try {
       const storedTarget = sessionStorage.getItem('SIMANTAP_targetScheduleId');
@@ -177,28 +165,20 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     return '';
   });
 
-  // Intelligent auto-selection:
-  // 1. If stored target schedule exists in available list, pick it.
-  // 2. Otherwise pick schedule matching the selected day.
-  // 3. Otherwise pick first available schedule.
   useEffect(() => {
     if (availableConsolidatedSchedules.length === 0) {
       setSelectedScheduleId('');
       return;
     }
-
-    // Check if current selectedScheduleId is still valid in availableConsolidatedSchedules
     const isCurrentlyValid = availableConsolidatedSchedules.some((s) => s.id === selectedScheduleId);
-
-    // If day changed or current selection is invalid, attempt auto-selection for selected day
     if (!isCurrentlyValid || schedulesOnSelectedDay.length > 0) {
-      const matchForDay = schedulesOnSelectedDay.find((s) => s.id === selectedScheduleId) || schedulesOnSelectedDay[0];
+      const matchForDay =
+        schedulesOnSelectedDay.find((s) => s.id === selectedScheduleId) || schedulesOnSelectedDay[0];
       if (matchForDay) {
         setSelectedScheduleId(matchForDay.id);
         return;
       }
     }
-
     if (!isCurrentlyValid) {
       setSelectedScheduleId(availableConsolidatedSchedules[0]?.id || '');
     }
@@ -208,21 +188,54 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
   const [topic, setTopic] = useState('Pendalaman Materi dan Diskusi Kelompok');
   const [notes, setNotes] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [truantAlerts, setTruantAlerts] = useState<string[]>([]);
+  const [recordedViolationAlerts, setRecordedViolationAlerts] = useState<string[]>([]);
+  const [savedAlpaCount, setSavedAlpaCount] = useState(0);
 
-  // Currently active consolidated schedule
   const currentSchedule = availableConsolidatedSchedules.find((s) => s.id === selectedScheduleId);
 
-  // Students belonging to the current class
   const classStudents = useMemo(() => {
     if (!currentSchedule) return [];
-    return students.filter((s) => s.classId === currentSchedule.classId);
+    return students
+      .filter((s) => s.classId === currentSchedule.classId && s.status === 'Aktif')
+      .sort((a, b) => a.name.localeCompare(b.name));
   }, [currentSchedule, students]);
 
-  // Existing session for this consolidated schedule & date
+  // Determine whether this schedule is Jam Ke-1 (only Jam Ke-1 Guru Mapel may mark Tanpa Keterangan / Alpa)
+  const isPeriod1Session = useMemo(() => {
+    if (!currentSchedule) return false;
+    return isFirstPeriodLesson(currentSchedule);
+  }, [currentSchedule]);
+
+  // Resolve the corresponding Wali Kelas daily attendance slot (Senin-Kamis 'pagi'; Jumat Sesi 1 / Sesi 2)
+  const correspondingWalasSlot = useMemo(() => {
+    if (!currentSchedule) return 'pagi' as const;
+    return getWalasSlotForLesson(selectedDayName, currentSchedule.period || 1);
+  }, [currentSchedule, selectedDayName]);
+
+  // Authoritative daily attendance from Wali Kelas + Period-1 Guru Mapel Alpa
+  const classDailyResolution = useMemo(() => {
+    if (!currentSchedule) {
+      return {
+        walasSession: undefined,
+        fallbackMorningWalasSession: undefined,
+        byStudentId: {},
+        hasAuthoritativeRecord: false,
+      };
+    }
+    return resolveClassDailyAttendance(
+      classStudents,
+      attendanceSessions,
+      currentSchedule.classId,
+      selectedDate,
+      correspondingWalasSlot
+    );
+  }, [currentSchedule, classStudents, attendanceSessions, selectedDate, correspondingWalasSlot]);
+
+  // Existing KBM session for this consolidated schedule & date
   const existingSession = useMemo(() => {
     if (!currentSchedule) return undefined;
     return findAttendanceForConsolidated(attendanceSessions, currentSchedule, selectedDate);
@@ -244,12 +257,10 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     Boolean(currentWindowEval?.isInputLocked) &&
     !(activeRole === 'admin_operator' && adminUnlockOverride);
 
-  // Reset admin emergency override whenever schedule or date changes
   useEffect(() => {
     setAdminUnlockOverride(false);
   }, [selectedScheduleId, selectedDate]);
 
-  // Today's expired missed sessions for this teacher (or filtered view) to surface in Recap tab
   const todayDayName = useMemo(() => getDayName(today), [today]);
   const todayMissedSessions = useMemo(() => {
     return availableConsolidatedSchedules
@@ -262,61 +273,129 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       .filter((item) => item.evaluation.isExpiredMissed);
   }, [availableConsolidatedSchedules, attendanceSessions, today, todayDayName, now]);
 
-  // Attendance state for students
-  const [records, setRecords] = useState<Record<string, AttendanceStatus>>({});
-  const [studentNotes, setStudentNotes] = useState<Record<string, string>>({});
+  // Period-1 local Alpa overrides (ONLY editable on Jam Ke-1 for students NOT locked as Sakit/Izin by Wali Kelas)
+  const [period1AlpaToggle, setPeriod1AlpaToggle] = useState<Record<string, boolean>>({});
+  // Classroom violation description per student (e.g., membolos, keluar tanpa izin, mengganggu KBM)
+  const [studentViolationNotes, setStudentViolationNotes] = useState<Record<string, string>>({});
 
-  // Sync with existing session or initialize all as Hadir
+  // Sync form state whenever schedule, date, existing KBM session, or Wali Kelas daily attendance changes
   useEffect(() => {
+    const initAlpa: Record<string, boolean> = {};
+    const initNotes: Record<string, string> = {};
+
+    classStudents.forEach((st) => {
+      const resolved = classDailyResolution.byStudentId[st.id];
+      const existingStatus = existingSession?.records?.[st.id];
+      const isAlpaFromP1OrWalas =
+        resolved?.status === 'Alpa' ||
+        (isPeriod1Session && !resolved?.isLockedByWalas && existingStatus === 'Alpa');
+      initAlpa[st.id] = Boolean(isAlpaFromP1OrWalas);
+      initNotes[st.id] = existingSession?.studentNotes?.[st.id] || '';
+    });
+
+    setPeriod1AlpaToggle(initAlpa);
+    setStudentViolationNotes(initNotes);
+
     if (existingSession) {
-      setRecords(existingSession.records);
-      setStudentNotes(existingSession.studentNotes || {});
-      setTopic(existingSession.topic);
+      setTopic(existingSession.topic || 'Pendalaman Materi dan Diskusi Kelompok');
       setNotes(existingSession.notes || '');
     } else {
-      const initialRecords: Record<string, AttendanceStatus> = {};
-      const initialNotes: Record<string, string> = {};
-      classStudents.forEach((st) => {
-        initialRecords[st.id] = 'Hadir';
-        initialNotes[st.id] = '';
-      });
-      setRecords(initialRecords);
-      setStudentNotes(initialNotes);
+      setTopic('Pendalaman Materi dan Diskusi Kelompok');
+      setNotes('');
     }
     setSaveSuccess(false);
-    setTruantAlerts([]);
-  }, [selectedScheduleId, selectedDate, existingSession, classStudents]);
+    setRecordedViolationAlerts([]);
+    setSavedAlpaCount(0);
+  }, [selectedScheduleId, selectedDate, existingSession, classStudents, classDailyResolution, isPeriod1Session]);
 
-  const handleStatusChange = (studentId: string, status: AttendanceStatus) => {
-    if (isFormLocked) return;
-    setRecords((prev) => ({
+  // Compute effective attendance status per student for display & saving
+  const effectiveRecords = useMemo(() => {
+    const map: Record<string, AttendanceStatus> = {};
+    classStudents.forEach((st) => {
+      const resolved = classDailyResolution.byStudentId[st.id];
+      // 1. Wali Kelas Sakit / Izin is ALWAYS authoritative & locked
+      if (resolved?.isLockedByWalas) {
+        map[st.id] = resolved.status;
+        return;
+      }
+      // 2. On Jam Ke-1, Guru Mapel can mark Tanpa Keterangan (Alpa) vs Hadir
+      if (isPeriod1Session) {
+        map[st.id] = period1AlpaToggle[st.id] ? 'Alpa' : 'Hadir';
+        return;
+      }
+      // 3. On Jam Ke-2+, strictly read-only from Wali Kelas + Jam Ke-1 Alpa (default Hadir)
+      map[st.id] = resolved?.status || 'Hadir';
+    });
+    return map;
+  }, [classStudents, classDailyResolution, isPeriod1Session, period1AlpaToggle]);
+
+  const handleTogglePeriod1Alpa = (studentId: string, markAlpa: boolean) => {
+    if (isFormLocked || !isPeriod1Session) return;
+    const resolved = classDailyResolution.byStudentId[studentId];
+    if (resolved?.isLockedByWalas) return; // Never allow changing Wali Kelas Sakit/Izin
+    setPeriod1AlpaToggle((prev) => ({
       ...prev,
-      [studentId]: status,
+      [studentId]: markAlpa,
     }));
   };
 
   const handleStudentNoteChange = (studentId: string, text: string) => {
     if (isFormLocked) return;
-    setStudentNotes((prev) => ({
+    setStudentViolationNotes((prev) => ({
       ...prev,
       [studentId]: text,
     }));
   };
 
-  const handleMarkAll = (status: AttendanceStatus) => {
-    if (isFormLocked) return;
-    const updated: Record<string, AttendanceStatus> = {};
-    classStudents.forEach((st) => {
-      updated[st.id] = status;
-    });
-    setRecords(updated);
+  const classifyClassroomViolation = (noteText: string): {
+    category: 'Ringan' | 'Sedang' | 'Berat';
+    points: number;
+    violationType: string;
+    violationName: string;
+  } => {
+    if (/membolos|bolos/i.test(noteText)) {
+      return {
+        category: 'Sedang',
+        points: 15,
+        violationType: 'Membolos Jam Pelajaran',
+        violationName: `Membolos pada jam pelajaran ${currentSchedule?.subjectName || 'KBM'}`,
+      };
+    }
+    if (/keluar.*tanpa.*izin|kabur/i.test(noteText)) {
+      return {
+        category: 'Sedang',
+        points: 10,
+        violationType: 'Keluar Kelas Tanpa Izin',
+        violationName: `Keluar kelas tanpa izin saat ${currentSchedule?.subjectName || 'KBM'}`,
+      };
+    }
+    if (/berkelahi|merokok|kasar|melawan|pornografi/i.test(noteText)) {
+      return {
+        category: 'Berat',
+        points: 25,
+        violationType: 'Pelanggaran Berat Saat KBM',
+        violationName: `Pelanggaran berat saat pembelajaran ${currentSchedule?.subjectName || 'KBM'}`,
+      };
+    }
+    return {
+      category: 'Ringan',
+      points: 5,
+      violationType: 'Pelanggaran Tata Tertib KBM',
+      violationName: `Pelanggaran kelas saat ${currentSchedule?.subjectName || 'KBM'}`,
+    };
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentSchedule || isFormLocked) return;
 
-    // 1. Save attendance session including studentNotes
+    const cleanStudentNotes: Record<string, string> = {};
+    Object.entries(studentViolationNotes).forEach(([stId, txt]) => {
+      const trimmed = (txt || '').trim();
+      if (trimmed) cleanStudentNotes[stId] = trimmed;
+    });
+
+    // 1. Save KBM Journal session (if Jam Ke-1, SchoolContext auto-syncs Alpa + default Hadir to Wali Kelas & later periods!)
     saveAttendanceSession({
       scheduleId: currentSchedule.id,
       date: selectedDate,
@@ -326,53 +405,74 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       teacherCode: currentSchedule.teacherCode,
       teacherName: currentSchedule.teacherName,
       period: currentSchedule.period,
-      topic,
-      records,
-      studentNotes,
-      notes,
+      topic: topic.trim() || 'Pembelajaran Reguler',
+      records: effectiveRecords,
+      studentNotes: cleanStudentNotes,
+      notes: notes.trim(),
+      sessionKind: 'kbm_journal',
     });
 
-    // 2. Auto-sync truant violations (+15 points) if teacher enters "membolos" or "bolos"
-    const detectedTruants: string[] = [];
+    // 2. Sync classroom violation notes to ViolationRecord (duplicate-safe so re-saving never double-counts points)
+    const syncedViolations: string[] = [];
     classStudents.forEach((st) => {
-      const note = (studentNotes[st.id] || '').trim();
-      if (/membolos|bolos/i.test(note)) {
-        detectedTruants.push(st.name);
+      const note = (cleanStudentNotes[st.id] || '').trim();
+      if (!note) return;
+
+      const classified = classifyClassroomViolation(note);
+      const descriptionText = `[${currentSchedule.subjectName} · ${currentSchedule.periodDisplay}] ${note}`;
+
+      const alreadyExists = violations.some(
+        (v) =>
+          v.studentId === st.id &&
+          v.date === selectedDate &&
+          (v.description === descriptionText ||
+            (v.violationName === classified.violationName &&
+              v.description.includes(note)))
+      );
+
+      if (!alreadyExists) {
         addViolation({
           studentId: st.id,
           studentName: st.name,
           classId: currentSchedule.classId,
           date: selectedDate,
-          category: 'Sedang',
-          violationType: 'Ketidakhadiran / Disiplin KBM',
-          violationName: `Meninggalkan kelas saat KBM (Membolos Jam Pelajaran - ${currentSchedule.subjectName})`,
-          description: `Siswa membolos pada jam pelajaran ${currentSchedule.subjectName}. Catatan guru: "${note}".`,
-          points: 15,
+          category: classified.category,
+          violationType: classified.violationType,
+          violationName: classified.violationName,
+          description: descriptionText,
+          points: classified.points,
           reporterCode: currentSchedule.teacherCode,
           reporterName: `${currentSchedule.teacherName} (Guru Mapel)`,
           reportedBy: `${currentSchedule.teacherName} (Guru Mapel)`,
           status: 'Terverifikasi',
-          followUp: `Keterangan Absensi: "${note}". Poin otomatis tersinkron dari modul absensi KBM.`,
-          notes: `Keterangan Absensi: "${note}". Poin otomatis tersinkron dari modul absensi KBM.`,
+          followUp: `Laporan pelanggaran KBM (${currentSchedule.subjectName} · ${currentSchedule.periodDisplay}): "${note}".`,
+          notes: `Laporan pelanggaran KBM: "${note}". Otomatis tersinkron ke Wali Kelas, BK & Kepala Sekolah.`,
         });
       }
+      syncedViolations.push(`${st.name} (${classified.violationType} +${classified.points} poin)`);
     });
 
-    setTruantAlerts(detectedTruants);
+    const p1AlpaTotal = isPeriod1Session
+      ? Object.values(effectiveRecords).filter((s) => s === 'Alpa').length
+      : 0;
+
+    setSavedAlpaCount(p1AlpaTotal);
+    setRecordedViolationAlerts(syncedViolations);
     setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 5000);
+    setTimeout(() => setSaveSuccess(false), 6000);
   };
 
-  // Metrics
+  // Metrics for current class
   const totalCount = classStudents.length;
-  const hadirCount = Object.values(records).filter((s) => s === 'Hadir').length;
-  const sakitCount = Object.values(records).filter((s) => s === 'Sakit').length;
-  const izinCount = Object.values(records).filter((s) => s === 'Izin').length;
-  const alpaCount = Object.values(records).filter((s) => s === 'Alpa').length;
-  const attendanceRate = totalCount > 0 ? Math.round((hadirCount / totalCount) * 100) : 0;
+  const hadirCount = Object.values(effectiveRecords).filter((s) => s === 'Hadir').length;
+  const sakitCount = Object.values(effectiveRecords).filter((s) => s === 'Sakit').length;
+  const izinCount = Object.values(effectiveRecords).filter((s) => s === 'Izin').length;
+  const alpaCount = Object.values(effectiveRecords).filter((s) => s === 'Alpa').length;
+  const violationNotesCount = Object.values(studentViolationNotes).filter((n) => n.trim().length > 0).length;
 
-  // Filter sessions for recap tab (STRICT: Teacher ONLY sees their own records!)
+  // Filter KBM Journal sessions for Recap tab (exclude walas_daily records!)
   const filteredSessions = useMemo(() => {
+    const kbmOnly = attendanceSessions.filter((ses) => isKbmJournalSession(ses));
     if (isTeacher) {
       const validCodes = new Set<string>();
       if (teacherCode) validCodes.add(teacherCode.trim().toLowerCase());
@@ -389,7 +489,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       const validUsernames = new Set<string>();
       if (currentUser?.username) validUsernames.add(currentUser.username.trim().toLowerCase());
 
-      return attendanceSessions.filter((ses) => {
+      return kbmOnly.filter((ses) => {
         const sCode = (ses.teacherCode || '').trim().toLowerCase();
         const sName = (ses.teacherName || '').trim().toLowerCase();
         const normS = normalizePersonName(sName);
@@ -400,7 +500,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
           if (normS.length >= 3 && validNormNames.has(normS)) return true;
           if (validNormNames.size > 0 && normS.length >= 3) return false;
         }
-
         if (sCode && validCodes.has(sCode)) return true;
         if (sCode && validUsernames.has(sCode)) return true;
         return false;
@@ -408,11 +507,11 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     }
 
     if (adminTeacherFilter !== 'all') {
-      return attendanceSessions.filter(
+      return kbmOnly.filter(
         (ses) => ses.teacherCode.toLowerCase() === adminTeacherFilter.toLowerCase()
       );
     }
-    return attendanceSessions;
+    return kbmOnly;
   }, [attendanceSessions, isTeacher, teacherCode, teacherName, teacherProfile, currentUser, adminTeacherFilter]);
 
   const handleExportRecap = async () => {
@@ -441,9 +540,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
     await exportOfficialStyledExcel({
       settings,
-      sheetName: 'Rekap Presensi KBM',
-      filename: `Rekap_Presensi_${teacherCode || 'Guru'}_${new Date().toISOString().slice(0, 10)}.xlsx`,
-      documentTitle: 'REKAPITULASI PRESENSI & JURNAL KEGIATAN BELAJAR MENGAJAR (KBM)',
+      sheetName: 'Rekap Jurnal KBM',
+      filename: `Rekap_Jurnal_KBM_${teacherCode || 'Guru'}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      documentTitle: 'REKAPITULASI JURNAL KEGIATAN BELAJAR MENGAJAR (KBM) & KEHADIRAN',
       metaRows: [
         { label: 'Guru Pengampu', value: isTeacher ? `${teacherName} (${teacherCode || '-'})` : adminTeacherFilter === 'all' ? 'Semua Guru Mata Pelajaran' : adminTeacherFilter },
         { label: 'Tahun Pelajaran', value: `${settings.activeAcademicYear} — Semester ${settings.activeSemester}` },
@@ -480,21 +579,21 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-              {isTeacher ? 'Presensi Pembelajaran Mata Pelajaran' : 'Modul Absensi Siswa Terintegrasi'}
+              {isTeacher ? 'Jurnal KBM, Pelanggaran Kelas & Status Kehadiran' : 'Modul Jurnal KBM & Kehadiran Terpadu'}
             </h2>
             {isTeacher && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Otomatis Sesuai Mapel Anda
+                Tersinkron dengan Wali Kelas
               </span>
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {isTeacher
-              ? `Presensi pembelajaran terpadu untuk ${teacherName} (${primarySubjectName}). Jadwal guru lain disembunyikan.`
-              : 'Presensi KBM seluruh guru pengampu berdasarkan jadwal harian, otomatis terhubung ke jurnal mengajar dan wali kelas.'}
+              ? `Status Sakit & Izin otomatis tampil dari Wali Kelas. Guru Mapel mengisi Jurnal KBM, mencatat pelanggaran/membolos, dan khusus Jam Ke-1 dapat menandai siswa Tanpa Keterangan (Alpa).`
+              : 'Monitoring Jurnal KBM seluruh guru pengampu yang terintegrasi otomatis dengan data absensi Wali Kelas.'}
           </p>
         </div>
 
@@ -507,7 +606,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
-            Form Absensi Sesi
+            Form Jurnal KBM
           </button>
           <button
             onClick={() => setActiveTab('recap')}
@@ -517,12 +616,12 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
-            Riwayat & Rekap Saya
+            Riwayat Jurnal Saya
           </button>
         </div>
       </div>
 
-      {/* Teacher Mapel Context Card (Guarantees user knows exact subject & no other teachers) */}
+      {/* Teacher Mapel Context Card */}
       <div className="bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-950 rounded-xl p-4 text-white shadow-xs border border-slate-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -539,7 +638,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                 </span>
               </div>
               <h3 className="text-base font-bold text-white mt-0.5">
-                {isTeacher ? primarySubjectName : 'Portal Absensi KBM Satuan Pendidikan'}
+                {isTeacher ? primarySubjectName : 'Portal Jurnal KBM Satuan Pendidikan'}
               </h3>
               <p className="text-xs text-slate-300 mt-0.5 flex flex-wrap items-center gap-2 font-mono">
                 <span>Pengampu: <strong className="text-white font-sans">{isTeacher ? teacherName : (currentUser?.name || 'Administrator')}</strong></span>
@@ -549,11 +648,10 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
             </div>
           </div>
 
-          {/* Teacher Multiple Subject or Admin Teacher Filter */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {isTeacher && taughtSubjects.length > 1 && (
               <div className="flex items-center gap-1.5 bg-slate-800/80 p-1 rounded-lg border border-slate-700 text-xs">
-                <span className="text-slate-400 text-[11px] px-1 font-semibold">Pilih Mapel Anda:</span>
+                <span className="text-slate-400 text-[11px] px-1 font-semibold">Pilih Mapel:</span>
                 {taughtSubjects.map((sub) => (
                   <button
                     key={sub.code}
@@ -601,19 +699,13 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-lg mx-auto leading-relaxed">
                 Akun Anda ({teacherName} - {teacherCode || 'Guru'}) tidak memiliki jadwal KBM yang terdaftar dalam sistem.
-                Sesuai kebijakan keamanan, jadwal mengajar milik guru lain tidak ditampilkan pada akun Anda.
               </p>
-              <div className="mt-4 p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs max-w-md mx-auto flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
-                <span>Silakan hubungi Waka Kurikulum atau Operator Admin untuk penugasan jam mengajar mapel Anda.</span>
-              </div>
             </div>
           ) : (
             <>
               {/* Schedule & Date Selector Card */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  {/* Date Input */}
                   <div className="sm:col-span-4">
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-slate-700">
@@ -634,7 +726,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                     </div>
                   </div>
 
-                  {/* Schedule Selector - STRICTLY filtered to this teacher's teaching schedule for this day */}
                   <div className="sm:col-span-8">
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-slate-700">
@@ -651,14 +742,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
                           <span>Tidak ada jadwal mengajar untuk Anda pada hari {selectedDayName}</span>
                         </div>
-                        <p className="text-[11px] text-amber-800 mt-1">
-                          Sesuai data sistem, Anda hanya dapat menginput presensi pada kelas dan hari yang Anda ampu.
-                        </p>
                         {availableConsolidatedSchedules.length > 0 && (
-                          <div className="mt-2.5 pt-2 border-t border-amber-200/80 flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-semibold text-amber-900">
-                              Pilih Hari Mengajar Anda:
-                            </span>
+                          <div className="mt-2 pt-2 border-t border-amber-200/80 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-semibold text-amber-900">Pilih Hari Mengajar:</span>
                             {Array.from(new Set(availableConsolidatedSchedules.map((s) => s.day))).map((day) => {
                               const dayCount = availableConsolidatedSchedules.filter((s) => s.day === day).length;
                               return (
@@ -667,21 +753,14 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                                   type="button"
                                   onClick={() => {
                                     const daysIndexMap: Record<string, number> = {
-                                      Minggu: 0,
-                                      Senin: 1,
-                                      Selasa: 2,
-                                      Rabu: 3,
-                                      Kamis: 4,
-                                      Jumat: 5,
-                                      Sabtu: 6,
+                                      Minggu: 0, Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6,
                                     };
                                     const targetDayIdx = daysIndexMap[day] ?? 1;
                                     const currentD = new Date(selectedDate + 'T00:00:00');
-                                    const currentDayIdx = currentD.getDay();
-                                    let diff = targetDayIdx - currentDayIdx;
+                                    let diff = targetDayIdx - currentD.getDay();
                                     if (diff < 0) diff += 7;
                                     currentD.setDate(currentD.getDate() + diff);
-                                    setSelectedDate(currentD.toISOString().split('T')[0]);
+                                    setSelectedDate(getLocalISODate(currentD));
                                   }}
                                   className="px-2.5 py-1 bg-white border border-amber-300 hover:border-blue-500 hover:bg-blue-50 text-slate-800 rounded text-xs font-semibold cursor-pointer transition-colors"
                                 >
@@ -693,38 +772,35 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         )}
                       </div>
                     ) : schedulesOnSelectedDay.length === 1 ? (
-                      /* Single session: clean prominent card */
                       (() => {
                         const onlySch = schedulesOnSelectedDay[0];
                         const isSub = Boolean(findAttendanceForConsolidated(attendanceSessions, onlySch, selectedDate));
                         const ev = evaluateAttendanceWindow(onlySch, selectedDate, isSub, now);
+                        const isP1 = isFirstPeriodLesson(onlySch);
                         return (
                           <div
                             className={`p-2.5 border rounded-lg flex flex-wrap items-center justify-between gap-2 ${
-                              ev.isExpiredMissed
-                                ? 'bg-rose-50/90 border-rose-300'
-                                : 'bg-blue-50/80 border-blue-200'
+                              ev.isExpiredMissed ? 'bg-rose-50/90 border-rose-300' : 'bg-blue-50/80 border-blue-200'
                             }`}
                           >
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`px-2.5 py-1 rounded text-white font-bold text-xs ${
-                                  ev.isExpiredMissed ? 'bg-rose-700' : 'bg-blue-700'
-                                }`}
-                              >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className={`px-2.5 py-1 rounded text-white font-bold text-xs ${ev.isExpiredMissed ? 'bg-rose-700' : 'bg-blue-700'}`}>
                                 Kelas {onlySch.classId}
                               </span>
-                              <span className="font-bold text-xs text-slate-900">
-                                {onlySch.subjectName}
-                              </span>
+                              <span className="font-bold text-xs text-slate-900">{onlySch.subjectName}</span>
                               <span className="text-xs text-slate-600 font-mono">
                                 ({onlySch.periodDisplay} · {ev.startTime} - {ev.endTime} WIB)
                               </span>
+                              {isP1 && (
+                                <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                  Jam Ke-1 · Bisa Tandai Alpa
+                                </span>
+                              )}
                             </div>
                             {isSub ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                Presensi Tersimpan
+                                Jurnal Tersimpan
                               </span>
                             ) : ev.isExpiredMissed ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2 py-0.5 rounded">
@@ -739,14 +815,13 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                             ) : (
                               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded">
                                 <AlertCircle className="w-3.5 h-3.5 text-blue-600" />
-                                Belum Diabsen (Batas {ev.endTime} WIB)
+                                Belum Diisi (Batas {ev.endTime} WIB)
                               </span>
                             )}
                           </div>
                         );
                       })()
                     ) : (
-                      /* Multiple sessions for today: select dropdown and quick buttons */
                       <div className="space-y-2">
                         <select
                           value={selectedScheduleId}
@@ -756,16 +831,15 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           {schedulesOnSelectedDay.map((s) => {
                             const isSubmitted = Boolean(findAttendanceForConsolidated(attendanceSessions, s, selectedDate));
                             const ev = evaluateAttendanceWindow(s, selectedDate, isSubmitted, now);
+                            const p1Tag = isFirstPeriodLesson(s) ? ' [Jam Ke-1: Bisa Tandai Alpa]' : ' [Jurnal KBM & Pelanggaran]';
                             const statusSuffix = isSubmitted
-                              ? '✓ Sudah Disimpan'
+                              ? '✓ Tersimpan'
                               : ev.isExpiredMissed
-                              ? '🔒 TIDAK ADA DATA (Lewat Jam)'
-                              : ev.status === 'ongoing'
-                              ? `⏱ Berlangsung (Batas ${ev.endTime} WIB)`
-                              : `⚠ Belum Diabsen (Batas ${ev.endTime} WIB)`;
+                              ? '🔒 TIDAK ADA DATA'
+                              : `Batas ${ev.endTime} WIB`;
                             return (
                               <option key={s.id} value={s.id}>
-                                Kelas {s.classId} · {s.subjectName} ({s.periodDisplay} - {ev.startTime} s/d {ev.endTime} WIB) {statusSuffix}
+                                Kelas {s.classId} · {s.subjectName} ({s.periodDisplay} · {ev.startTime}-{ev.endTime}){p1Tag} · {statusSuffix}
                               </option>
                             );
                           })}
@@ -793,23 +867,15 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                               >
                                 {ev.isExpiredMissed && <Lock className="w-3 h-3 shrink-0" />}
                                 <span>Kelas {s.classId}</span>
-                                <span
-                                  className={`text-[10px] font-mono ${
-                                    isSelected
-                                      ? ev.isExpiredMissed
-                                        ? 'text-rose-200'
-                                        : 'text-blue-200'
-                                      : 'text-slate-500'
-                                  }`}
-                                >
+                                <span className={`text-[10px] font-mono ${isSelected ? 'opacity-85' : 'text-slate-500'}`}>
                                   ({s.periodDisplay})
                                 </span>
                                 {isSubmitted ? (
-                                  <span className="w-2 h-2 rounded-full bg-emerald-400" title="Sudah diabsen" />
+                                  <span className="w-2 h-2 rounded-full bg-emerald-400" title="Sudah diisi" />
                                 ) : ev.isExpiredMissed ? (
-                                  <span className="w-2 h-2 rounded-full bg-rose-500" title="TIDAK ADA DATA (Lewat Jam)" />
+                                  <span className="w-2 h-2 rounded-full bg-rose-500" title="TIDAK ADA DATA" />
                                 ) : (
-                                  <span className="w-2 h-2 rounded-full bg-amber-400" title="Belum diabsen" />
+                                  <span className="w-2 h-2 rounded-full bg-amber-400" title="Belum diisi" />
                                 )}
                               </button>
                             );
@@ -829,7 +895,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       </span>
                       <span>·</span>
                       <span>
-                        Mapel: <strong className="text-slate-900 font-bold">{currentSchedule.subjectName}</strong> ({currentSchedule.subjectCode})
+                        Mapel: <strong className="text-slate-900 font-bold">{currentSchedule.subjectName}</strong>
                       </span>
                       <span>·</span>
                       <span>
@@ -848,17 +914,17 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       {existingSession ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-bold border border-emerald-200">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          Sudah disimpan: {new Date(existingSession.submittedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
+                          Tersimpan: {new Date(existingSession.submittedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
                         </span>
                       ) : isExpiredMissed ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-100 text-rose-800 font-bold border border-rose-300">
                           <Lock className="w-3.5 h-3.5 text-rose-600" />
-                          TIDAK ADA DATA · Lewat Batas {currentWindowEval.endTime} WIB
+                          TIDAK ADA DATA · Lewat {currentWindowEval.endTime} WIB
                         </span>
                       ) : currentWindowEval.status === 'ongoing' ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-100 text-amber-800 font-bold border border-amber-200">
                           <Clock className="w-3.5 h-3.5 text-amber-600" />
-                          Sisa {currentWindowEval.remainingMinutes ?? 0} menit s/d {currentWindowEval.endTime} WIB
+                          Sisa {currentWindowEval.remainingMinutes ?? 0} mnt s/d {currentWindowEval.endTime} WIB
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-100 text-blue-800 font-bold border border-blue-200">
@@ -870,6 +936,60 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                   </div>
                 )}
               </div>
+
+              {/* ROLE POLICY INFO BANNER: Jam Ke-1 vs Jam Ke-2+ */}
+              {currentSchedule && (
+                <div
+                  className={`rounded-xl p-3.5 border text-xs flex items-start gap-3 ${
+                    isPeriod1Session
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                      : 'bg-sky-50 border-sky-200 text-sky-950'
+                  }`}
+                >
+                  <Info
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      isPeriod1Session ? 'text-indigo-600' : 'text-sky-600'
+                    }`}
+                  />
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="font-bold">
+                        {isPeriod1Session
+                          ? 'Ketentuan Jam Ke-1 — Jurnal KBM, Pelanggaran, & Verifikasi Siswa Tanpa Keterangan (Alpa)'
+                          : `Ketentuan ${currentSchedule.periodDisplay} — Fokus Jurnal KBM & Laporan Pelanggaran Siswa di Kelas`}
+                      </strong>
+                      <span
+                        className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                          isPeriod1Session
+                            ? 'bg-indigo-700 text-white'
+                            : 'bg-sky-700 text-white'
+                        }`}
+                      >
+                        {isPeriod1Session ? 'JAM KE-1' : 'JAM KE-2 DST (ABSENSI READ-ONLY)'}
+                      </span>
+                    </div>
+                    {isPeriod1Session ? (
+                      <p className="text-[11px] leading-relaxed opacity-90">
+                        Status <strong>Sakit</strong> &amp; <strong>Izin</strong> berasal dari input resmi <strong>Wali Kelas</strong> (terkunci). Siswa tanpa keterangan otomatis <strong>Hadir</strong>. Jika ada siswa <strong>tidak hadir di kelas tanpa kabar</strong>, Anda berhak menandainya sebagai{' '}
+                        <strong className="text-rose-700">Tanpa Keterangan (Alpa)</strong> — status tersebut <strong>otomatis terbawa ke seluruh jam selanjutnya</strong> dan langsung terekap di data Wali Kelas.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] leading-relaxed opacity-90">
+                        Pada jam ke-2, ke-3, setelah istirahat, dan seterusnya, <strong>status kehadiran seluruh siswa tampil otomatis dari data Wali Kelas &amp; Jam Ke-1 (tidak dapat diubah)</strong>. Guru Mapel cukup mengisi <strong>Jurnal KBM</strong> serta menuliskan <strong>deskripsi pelanggaran siswa</strong> apabila ada siswa yang membolos atau melanggar selama jam pelajaran Anda.
+                      </p>
+                    )}
+                    {classDailyResolution.walasSession ? (
+                      <p className="text-[11px] text-emerald-800 font-semibold">
+                        ✓ Data absensi Wali Kelas {currentSchedule.classId} untuk tanggal {selectedDate} sudah masuk ({sakitCount} Sakit, {izinCount} Izin, {alpaCount} Alpa, {hadirCount} Hadir).
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-600">
+                        ℹ Belum ada catatan Sakit/Izin dari Wali Kelas {currentSchedule.classId} untuk tanggal ini — seluruh siswa tanpa keterangan otomatis berstatus <strong>Hadir</strong>.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* LOCK BANNER WHEN LESSON TIME HAS PASSED */}
               {currentSchedule && currentWindowEval && isFormLocked && (
@@ -883,9 +1003,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                   <div className="flex items-start gap-3">
                     <div
                       className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        isExpiredMissed
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-slate-700 text-white'
+                        isExpiredMissed ? 'bg-rose-600 text-white' : 'bg-slate-700 text-white'
                       }`}
                     >
                       <Lock className="w-5 h-5" />
@@ -894,8 +1012,8 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-extrabold tracking-tight">
                           {isExpiredMissed
-                            ? 'Input Absensi Terkunci — Lewat Jam Pembelajaran (TIDAK ADA DATA)'
-                            : 'Jam Pembelajaran Telah Berakhir — Presensi Terkunci (Sudah Tersimpan)'}
+                            ? 'Input Jurnal KBM Terkunci — Lewat Jam Pembelajaran (TIDAK ADA DATA)'
+                            : 'Jam Pembelajaran Telah Berakhir — Jurnal KBM Terkunci (Sudah Tersimpan)'}
                         </h3>
                         {isExpiredMissed && (
                           <span className="px-2 py-0.5 rounded bg-rose-700 text-white font-mono text-[10px] font-bold uppercase tracking-wider">
@@ -908,14 +1026,13 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           <>
                             Batas waktu sesi <strong>Kelas {currentSchedule.classId} ({currentSchedule.subjectName})</strong> pada{' '}
                             <strong className="font-mono">{selectedDate}</strong> ({currentSchedule.periodDisplay}, pukul{' '}
-                            <strong className="font-mono">{currentWindowEval.startTime} - {currentWindowEval.endTime} WIB</strong>) telah terlewati
-                            (jam aplikasi: <strong className="font-mono">{currentClockLabel} WIB</strong>). Input absensi tidak dapat dilakukan lagi, data absensi kelas otomatis tercatat{' '}
-                            <strong className="underline">TIDAK ADA DATA</strong>, dan status ini terpantau langsung oleh <strong>Kepala Sekolah</strong>.
+                            <strong className="font-mono">{currentWindowEval.startTime} - {currentWindowEval.endTime} WIB</strong>) telah terlewati. Status sesi tercatat{' '}
+                            <strong className="underline">TIDAK ADA DATA</strong> dan terpantau langsung oleh <strong>Kepala Sekolah</strong>.
                           </>
                         ) : (
                           <>
-                            Presensi untuk sesi <strong>Kelas {currentSchedule.classId} ({currentSchedule.subjectName})</strong> telah tersimpan sebelum batas pukul{' '}
-                            <strong className="font-mono">{currentWindowEval.endTime} WIB</strong> dan kini dikunci otomatis karena jam pelajaran telah selesai.
+                            Jurnal KBM untuk sesi <strong>Kelas {currentSchedule.classId} ({currentSchedule.subjectName})</strong> telah tersimpan sebelum batas pukul{' '}
+                            <strong className="font-mono">{currentWindowEval.endTime} WIB</strong> dan kini dikunci otomatis.
                           </>
                         )}
                       </p>
@@ -939,7 +1056,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                 <div className="rounded-xl p-3 bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-semibold">
                     <Unlock className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Mode Koreksi Darurat Admin aktif — sesi ini sebenarnya telah melewati jam pelajaran ({currentWindowEval.endTime} WIB).</span>
+                    <span>Mode Koreksi Darurat Admin aktif ({currentWindowEval.endTime} WIB).</span>
                   </div>
                   <button
                     type="button"
@@ -952,374 +1069,449 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
               )}
 
               {currentSchedule && (
-                <>
-                  {/* KPI Strip for Current Session */}
+                <form onSubmit={handleSave} className="space-y-4">
+                  {/* KPI Strip (Live status from Wali Kelas + Period-1 Alpa + Violations) */}
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-2xs">
-                  <span className="text-[10px] font-semibold uppercase text-slate-500">Tingkat Kehadiran</span>
-                  <p className="text-2xl font-bold font-mono text-blue-700 mt-0.5 tabular-nums">
-                    {attendanceRate}%
-                  </p>
-                </div>
-                <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl shadow-2xs">
-                  <span className="text-[10px] font-semibold uppercase text-emerald-700">Hadir (H)</span>
-                  <p className="text-2xl font-bold font-mono text-emerald-800 mt-0.5 tabular-nums">
-                    {hadirCount} <span className="text-xs font-normal text-emerald-600">siswa</span>
-                  </p>
-                </div>
-                <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl shadow-2xs">
-                  <span className="text-[10px] font-semibold uppercase text-blue-700">Sakit (S)</span>
-                  <p className="text-2xl font-bold font-mono text-blue-800 mt-0.5 tabular-nums">
-                    {sakitCount}
-                  </p>
-                </div>
-                <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl shadow-2xs">
-                  <span className="text-[10px] font-semibold uppercase text-amber-700">Izin (I)</span>
-                  <p className="text-2xl font-bold font-mono text-amber-800 mt-0.5 tabular-nums">
-                    {izinCount}
-                  </p>
-                </div>
-                <div className="bg-rose-50 border border-rose-200 p-3 rounded-xl shadow-2xs">
-                  <span className="text-[10px] font-semibold uppercase text-rose-700">Alpa / Bolos (A)</span>
-                  <p className="text-2xl font-bold font-mono text-rose-800 mt-0.5 tabular-nums">
-                    {alpaCount}
-                  </p>
-                </div>
-              </div>
-
-              {/* Quick Actions & Topic Input */}
-              <div className={`bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3 ${isFormLocked ? 'opacity-75' : ''}`}>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Materi / Topik Pembelajaran Hari Ini
-                    </label>
-                    <input
-                      type="text"
-                      value={topic}
-                      disabled={isFormLocked}
-                      onChange={(e) => setTopic(e.target.value)}
-                      placeholder="Contoh: Bab 4 Persamaan Linier & Asesmen Formatif"
-                      className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Catatan Kejadian / Tindak Lanjut Sesi
-                    </label>
-                    <input
-                      type="text"
-                      value={notes}
-                      disabled={isFormLocked}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Contoh: Siswa aktif berdiskusi kelompok, tugas mandiri diserahkan"
-                      className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-slate-600 mr-1">Tandai Cepat:</span>
-                    <button
-                      type="button"
-                      disabled={isFormLocked}
-                      onClick={() => handleMarkAll('Hadir')}
-                      className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-45 disabled:cursor-not-allowed border border-emerald-200 rounded transition-colors cursor-pointer"
-                    >
-                      Semua Hadir
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isFormLocked}
-                      onClick={() => handleMarkAll('Sakit')}
-                      className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed border border-blue-200 rounded transition-colors cursor-pointer"
-                    >
-                      Semua Sakit
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isFormLocked}
-                      onClick={() => handleMarkAll('Izin')}
-                      className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed border border-amber-200 rounded transition-colors cursor-pointer"
-                    >
-                      Semua Izin
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isFormLocked}
-                    onClick={handleSave}
-                    className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold shadow-xs transition-colors ${
-                      isFormLocked
-                        ? 'bg-rose-100 text-rose-700 border border-rose-300 cursor-not-allowed'
-                        : 'bg-blue-700 hover:bg-blue-800 text-white cursor-pointer'
-                    }`}
-                  >
-                    {isFormLocked ? <Lock className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-                    <span>
-                      {isExpiredMissed
-                        ? 'Terkunci · TIDAK ADA DATA (Lewat Jam)'
-                        : isFormLocked
-                        ? 'Terkunci · Jam Pelajaran Selesai'
-                        : `Simpan Presensi Kelas ${currentSchedule?.classId}`}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {saveSuccess && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs space-y-1">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Data presensi pembelajaran berhasil disimpan ke dalam jurnal KBM dan otomatis disinkronkan ke Wali Kelas.</span>
-                  </div>
-                  {truantAlerts.length > 0 && (
-                    <div className="mt-1 pl-6 text-rose-800 font-medium">
-                      🚨 <strong>Sanksi Otomatis (+15 Poin):</strong> Tercatat sanksi membolos jam pelajaran untuk siswa:{' '}
-                      <span className="font-bold underline">{truantAlerts.join(', ')}</span>. Data telah disinkronkan ke buku pelanggaran siswa, Wali Kelas, dan Guru BK.
+                    <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl shadow-2xs">
+                      <span className="text-[10px] font-semibold uppercase text-emerald-700">Hadir di Kelas</span>
+                      <p className="text-2xl font-bold font-mono text-emerald-800 mt-0.5 tabular-nums">
+                        {hadirCount} <span className="text-xs font-normal text-emerald-600">/ {totalCount}</span>
+                      </p>
                     </div>
-                  )}
-                </div>
-              )}
+                    <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl shadow-2xs">
+                      <span className="text-[10px] font-semibold uppercase text-blue-700">Sakit (Walas)</span>
+                      <p className="text-2xl font-bold font-mono text-blue-800 mt-0.5 tabular-nums">{sakitCount}</p>
+                    </div>
+                    <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl shadow-2xs">
+                      <span className="text-[10px] font-semibold uppercase text-amber-700">Izin (Walas)</span>
+                      <p className="text-2xl font-bold font-mono text-amber-800 mt-0.5 tabular-nums">{izinCount}</p>
+                    </div>
+                    <div className="bg-rose-50 border border-rose-200 p-3 rounded-xl shadow-2xs">
+                      <span className="text-[10px] font-semibold uppercase text-rose-700">Tanpa Ket / Alpa</span>
+                      <p className="text-2xl font-bold font-mono text-rose-800 mt-0.5 tabular-nums">{alpaCount}</p>
+                    </div>
+                    <div className="bg-purple-50 border border-purple-200 p-3 rounded-xl shadow-2xs col-span-2 sm:col-span-1">
+                      <span className="text-[10px] font-semibold uppercase text-purple-700">Pelanggaran KBM</span>
+                      <p className="text-2xl font-bold font-mono text-purple-800 mt-0.5 tabular-nums">{violationNotesCount}</p>
+                    </div>
+                  </div>
 
-              {/* Student Attendance List */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-                <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                    <span>Daftar Peserta Didik Kelas {currentSchedule?.classId}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-blue-100 text-blue-800">
-                      {classStudents.length} Siswa
-                    </span>
-                  </span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    Status presensi akan tersimpan langsung ke rekapan kehadiran kelas
-                  </span>
-                </div>
+                  {/* Jurnal KBM Input Card */}
+                  <div className={`bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3 ${isFormLocked ? 'opacity-75' : ''}`}>
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                        <BookOpen className="w-4 h-4 text-blue-600" />
+                        <span>Input Jurnal Kegiatan Belajar Mengajar (KBM)</span>
+                      </h3>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        Kelas {currentSchedule.classId} · {currentSchedule.periodDisplay}
+                      </span>
+                    </div>
 
-                {/* Mobile View (< md): NO horizontal slide, pure vertical layout */}
-                <div className="md:hidden divide-y divide-slate-200">
-                  {classStudents.map((st, idx) => {
-                    const currentStatus = records[st.id] || 'Hadir';
-                    const currentNote = studentNotes[st.id] || '';
-                    const isTruant = /membolos|bolos/i.test(currentNote);
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Materi / Topik Pembelajaran Hari Ini <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={topic}
+                          disabled={isFormLocked}
+                          onChange={(e) => setTopic(e.target.value)}
+                          placeholder="Contoh: Bab 4 Persamaan Linier & Asesmen Formatif"
+                          className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                        />
+                      </div>
 
-                    return (
-                      <div
-                        key={st.id}
-                        className={`p-3.5 space-y-2.5 transition-colors ${
-                          isTruant ? 'bg-rose-50/70 border-l-4 border-rose-500' : 'bg-white'
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Catatan Kejadian / Pelaksanaan KBM
+                        </label>
+                        <input
+                          type="text"
+                          value={notes}
+                          disabled={isFormLocked}
+                          onChange={(e) => setNotes(e.target.value)}
+                          placeholder="Contoh: Pembelajaran berjalan kondusif, tugas praktik selesai"
+                          className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <span className="text-[11px] text-slate-500">
+                        {isPeriod1Session
+                          ? 'Simpan Jurnal KBM, pelanggaran siswa, serta status Tanpa Keterangan (Alpa) Jam Ke-1.'
+                          : 'Simpan Jurnal KBM serta deskripsi pelanggaran siswa di kelas (absensi mengikuti Wali Kelas & Jam Ke-1).'}
+                      </span>
+
+                      <button
+                        type="submit"
+                        disabled={isFormLocked}
+                        className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold shadow-xs transition-colors ${
+                          isFormLocked
+                            ? 'bg-rose-100 text-rose-700 border border-rose-300 cursor-not-allowed'
+                            : 'bg-blue-700 hover:bg-blue-800 text-white cursor-pointer'
                         }`}
                       >
-                        {/* Format Baris 1: Nama : */}
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex-1 min-w-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                              Nama :
-                            </span>
-                            <div className="flex items-baseline gap-1.5 mt-0.5">
-                              <span className="text-xs font-mono font-bold text-slate-500 shrink-0">
-                                {idx + 1}.
-                              </span>
-                              <span className="text-sm font-bold text-slate-900 break-words leading-tight">
-                                {st.name}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 font-mono">
-                              <span>NIS: <strong className="text-slate-700">{st.nis}</strong></span>
-                              <span>·</span>
-                              <span>{st.gender === 'L' ? 'Laki-laki' : 'Perempuan'}</span>
-                            </div>
-                          </div>
+                        {isFormLocked ? <Lock className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                        <span>
+                          {isExpiredMissed
+                            ? 'Terkunci · TIDAK ADA DATA (Lewat Jam)'
+                            : isFormLocked
+                            ? 'Terkunci · Jam Pelajaran Selesai'
+                            : `Simpan Jurnal KBM Kelas ${currentSchedule.classId}`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
 
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-bold shrink-0 ${
-                              currentStatus === 'Hadir'
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : currentStatus === 'Sakit'
-                                ? 'bg-blue-100 text-blue-800 border border-blue-300'
-                                : currentStatus === 'Izin'
-                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : 'bg-rose-100 text-rose-800 border border-rose-300'
-                            }`}
-                          >
-                            {currentStatus}
-                          </span>
-                        </div>
-
-                        {/* Format Baris 2: Ket Hadir : */}
-                        <div>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                            Ket Hadir :
-                          </span>
-                          <div className="grid grid-cols-4 gap-1.5">
-                            {(['Hadir', 'Sakit', 'Izin', 'Alpa'] as AttendanceStatus[]).map((stt) => {
-                              const isSelected = currentStatus === stt;
-                              let activeClass = 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200';
-                              if (isSelected) {
-                                if (stt === 'Hadir') activeClass = 'bg-emerald-600 text-white font-bold shadow-xs border-emerald-600';
-                                else if (stt === 'Sakit') activeClass = 'bg-blue-600 text-white font-bold shadow-xs border-blue-600';
-                                else if (stt === 'Izin') activeClass = 'bg-amber-600 text-white font-bold shadow-xs border-amber-600';
-                                else activeClass = 'bg-rose-600 text-white font-bold shadow-xs border-rose-600';
-                              }
-
-                              return (
-                                <button
-                                  key={stt}
-                                  type="button"
-                                  disabled={isFormLocked}
-                                  onClick={() => handleStatusChange(st.id, stt)}
-                                  className={`py-1.5 sm:py-2 px-1 text-center rounded-lg text-xs font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${activeClass}`}
-                                >
-                                  <span className="block leading-tight">{stt}</span>
-                                  <span className="text-[10px] opacity-75 font-mono">({stt[0]})</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Catatan / Keterangan Khusus Jam Pelajaran */}
-                        <div className="space-y-1 pt-1">
-                          <input
-                            type="text"
-                            disabled={isFormLocked}
-                            value={currentNote}
-                            onChange={(e) => handleStudentNoteChange(st.id, e.target.value)}
-                            placeholder={
-                              isExpiredMissed
-                                ? 'Input terkunci — sesi lewat jam pembelajaran (TIDAK ADA DATA)'
-                                : "Catatan siswa (Ketik 'membolos' untuk sanksi poin)..."
-                            }
-                            className={`w-full px-3 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
-                              isTruant
-                                ? 'border-rose-400 bg-rose-50/80 text-rose-900 focus:ring-rose-500 font-medium'
-                                : 'border-slate-300 bg-slate-50/60 text-slate-900 focus:ring-blue-600'
-                            }`}
-                          />
-                          {isTruant && (
-                            <div className="text-[10px] font-bold text-rose-700 bg-rose-100/90 border border-rose-300 px-2 py-0.5 rounded">
-                              🚨 Terdeteksi 'Membolos Jam Pelajaran' (+15 Poin Otomatis Saat Simpan)
-                            </div>
-                          )}
-                        </div>
+                  {saveSuccess && (
+                    <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs space-y-1.5">
+                      <div className="flex items-center gap-2 font-bold">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          Jurnal KBM Kelas {currentSchedule.classId} ({currentSchedule.subjectName}) berhasil disimpan!
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
+                      {isPeriod1Session && savedAlpaCount > 0 && (
+                        <div className="pl-6 text-rose-800 font-semibold">
+                          • {savedAlpaCount} siswa ditandai <strong>Tanpa Keterangan (Alpa)</strong> di Jam Ke-1 — otomatis terbawa ke seluruh jam pelajaran selanjutnya dan langsung terekap di data Wali Kelas {currentSchedule.classId}.
+                        </div>
+                      )}
+                      {recordedViolationAlerts.length > 0 && (
+                        <div className="pl-6 text-rose-900 font-medium">
+                          • <strong>Laporan Pelanggaran KBM Tersinkron:</strong> {recordedViolationAlerts.join('; ')}. Otomatis masuk ke Wali Kelas, Guru BK, dan Kepala Sekolah.
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                {/* Desktop View (>= md): Full spreadsheet table */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
-                        <th className="py-2.5 px-3 w-10 text-center">No</th>
-                        <th className="py-2.5 px-3 w-24">NIS</th>
-                        <th className="py-2.5 px-3">Nama Siswa</th>
-                        <th className="py-2.5 px-2 w-16 text-center">Gender</th>
-                        <th className="py-2.5 px-4 text-center w-72">Status Presensi</th>
-                        <th className="py-2.5 px-4 min-w-[280px]">Keterangan Khusus / Catatan Jam Pelajaran</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
+                  {/* Student Status & Classroom Violation Table */}
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+                    <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                        <span>Daftar Siswa Kelas {currentSchedule.classId}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-blue-100 text-blue-800">
+                          {classStudents.length} Siswa
+                        </span>
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {isPeriod1Session
+                          ? 'Sakit/Izin terkunci dari Wali Kelas · Tandai Alpa jika siswa tidak ada tanpa kabar · Catat pelanggaran KBM'
+                          : 'Status kehadiran otomatis dari Wali Kelas & Jam Ke-1 · Isi deskripsi pelanggaran jika ada siswa membolos/melanggar'}
+                      </span>
+                    </div>
+
+                    {/* Mobile Vertical Layout */}
+                    <div className="md:hidden divide-y divide-slate-200">
                       {classStudents.map((st, idx) => {
-                        const currentStatus = records[st.id] || 'Hadir';
-                        const currentNote = studentNotes[st.id] || '';
-                        const isTruant = /membolos|bolos/i.test(currentNote);
+                        const resolved = classDailyResolution.byStudentId[st.id];
+                        const status = effectiveRecords[st.id] || 'Hadir';
+                        const isLockedWalas = Boolean(resolved?.isLockedByWalas);
+                        const violationNote = studentViolationNotes[st.id] || '';
+                        const hasViolation = violationNote.trim().length > 0;
 
                         return (
-                          <tr key={st.id} className={isTruant ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50/80'}>
-                            <td className="py-2 px-3 text-center font-mono text-slate-400">
-                              {idx + 1}
-                            </td>
-                            <td className="py-2 px-3 font-mono font-medium text-slate-700">
-                              {st.nis}
-                            </td>
-                            <td className="py-2 px-3 font-semibold text-slate-900">
-                              {st.name}
-                            </td>
-                            <td className="py-2 px-2 text-center text-slate-500 font-mono">
-                              {st.gender}
-                            </td>
-                            <td className="py-2 px-4">
-                              <div className="flex items-center justify-center gap-1.5">
-                                {(['Hadir', 'Sakit', 'Izin', 'Alpa'] as AttendanceStatus[]).map((stt) => {
-                                  const isSelected = currentStatus === stt;
-                                  let activeClass = 'bg-slate-100 text-slate-600 hover:bg-slate-200';
-                                  if (isSelected) {
-                                    if (stt === 'Hadir') activeClass = 'bg-emerald-600 text-white font-bold shadow-2xs';
-                                    else if (stt === 'Sakit') activeClass = 'bg-blue-600 text-white font-bold shadow-2xs';
-                                    else if (stt === 'Izin') activeClass = 'bg-amber-600 text-white font-bold shadow-2xs';
-                                    else activeClass = 'bg-rose-600 text-white font-bold shadow-2xs';
-                                  }
-
-                                  return (
-                                    <button
-                                      key={stt}
-                                      type="button"
-                                      disabled={isFormLocked}
-                                      onClick={() => handleStatusChange(st.id, stt)}
-                                      className={`px-2.5 py-1 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${activeClass}`}
-                                    >
-                                      {stt === 'Hadir' ? 'Hadir (H)' : stt === 'Sakit' ? 'Sakit (S)' : stt === 'Izin' ? 'Izin (I)' : 'Alpa (A)'}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                            <td className="py-2 px-4">
-                              <div className="space-y-1">
-                                <input
-                                  type="text"
-                                  disabled={isFormLocked}
-                                  value={currentNote}
-                                  onChange={(e) => handleStudentNoteChange(st.id, e.target.value)}
-                                  placeholder={
-                                    isExpiredMissed
-                                      ? 'Terkunci — sesi lewat jam pelajaran (TIDAK ADA DATA)'
-                                      : "Keterangan siswa (Ketik 'membolos' untuk sanksi poin otomatis)..."
-                                  }
-                                  className={`w-full px-2.5 py-1 text-xs border rounded-lg focus:outline-none focus:ring-1 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
-                                    isTruant
-                                      ? 'border-rose-400 bg-rose-50/60 text-rose-900 focus:ring-rose-500 font-medium'
-                                      : 'border-slate-300 bg-white text-slate-900 focus:ring-blue-600'
-                                  }`}
-                                />
-                                {isTruant && (
-                                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-rose-700 bg-rose-100/90 border border-rose-300 px-2 py-0.5 rounded shadow-2xs">
-                                    <span>🚨 Sistem: Terdeteksi 'Membolos Jam Pelajaran' (+15 Poin Otomatis Saat Simpan)</span>
-                                  </div>
+                          <div
+                            key={st.id}
+                            className={`p-3.5 space-y-2.5 text-xs ${
+                              hasViolation
+                                ? 'bg-rose-50/70 border-l-4 border-rose-500'
+                                : status === 'Sakit'
+                                ? 'bg-blue-50/30'
+                                : status === 'Izin'
+                                ? 'bg-amber-50/30'
+                                : status === 'Alpa'
+                                ? 'bg-rose-50/30'
+                                : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-900 block">
+                                  {idx + 1}. {st.name}
+                                </span>
+                                <span className="text-[11px] font-mono text-slate-500">
+                                  NIS: {st.nis} · {st.gender}
+                                </span>
+                                {resolved?.walasNote && (
+                                  <span className="block text-[10px] text-blue-700 font-medium mt-0.5">
+                                    Ket. Walas: "{resolved.walasNote}"
+                                  </span>
                                 )}
                               </div>
-                            </td>
-                          </tr>
+
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold border shrink-0 ${
+                                  status === 'Hadir'
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : status === 'Sakit'
+                                    ? 'bg-blue-100 text-blue-800 border-blue-300'
+                                    : status === 'Izin'
+                                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                    : 'bg-rose-100 text-rose-800 border-rose-300'
+                                }`}
+                              >
+                                {status === 'Alpa' ? 'Tanpa Ket.' : status}
+                              </span>
+                            </div>
+
+                            {/* Status control: ONLY on Jam Ke-1 for students NOT locked as Sakit/Izin by Wali Kelas */}
+                            {isPeriod1Session && !isLockedWalas ? (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isFormLocked}
+                                  onClick={() => handleTogglePeriod1Alpa(st.id, false)}
+                                  className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                    status === 'Hadir'
+                                      ? 'bg-emerald-600 text-white border-emerald-600'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Hadir</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isFormLocked}
+                                  onClick={() => handleTogglePeriod1Alpa(st.id, true)}
+                                  className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                    status === 'Alpa'
+                                      ? 'bg-rose-600 text-white border-rose-600'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  <UserX className="w-3.5 h-3.5" />
+                                  <span>Tanpa Ket. (Alpa)</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md inline-flex items-center gap-1">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>{resolved?.sourceLabel || 'Status Otomatis Wali Kelas'}</span>
+                              </div>
+                            )}
+
+                            {/* Classroom Violation Description Input */}
+                            <div className="space-y-1.5 pt-1">
+                              <input
+                                type="text"
+                                disabled={isFormLocked}
+                                value={violationNote}
+                                onChange={(e) => handleStudentNoteChange(st.id, e.target.value)}
+                                placeholder="Deskripsi pelanggaran di kelas (misal: Membolos di jam ini)..."
+                                className={`w-full px-3 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 disabled:bg-slate-100 disabled:text-slate-500 ${
+                                  hasViolation
+                                    ? 'border-rose-400 bg-rose-50/80 text-rose-900 focus:ring-rose-500 font-medium'
+                                    : 'border-slate-300 bg-slate-50/60 text-slate-900 focus:ring-blue-600'
+                                }`}
+                              />
+                              {!isFormLocked && status === 'Hadir' && (
+                                <div className="flex flex-wrap gap-1">
+                                  {QUICK_VIOLATION_CHIPS.map((chip) => (
+                                    <button
+                                      key={chip.label}
+                                      type="button"
+                                      onClick={() => handleStudentNoteChange(st.id, chip.text)}
+                                      className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-semibold cursor-pointer"
+                                    >
+                                      + {chip.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         );
                       })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                            <th className="py-2.5 px-3 w-10 text-center">No</th>
+                            <th className="py-2.5 px-3 w-20">NIS</th>
+                            <th className="py-2.5 px-3">Nama Siswa</th>
+                            <th className="py-2.5 px-2 w-12 text-center">L/P</th>
+                            <th className="py-2.5 px-4 text-center w-64">
+                              {isPeriod1Session ? 'Status Kehadiran (Walas / Alpa Jam Ke-1)' : 'Status Kehadiran (Read-Only Walas)'}
+                            </th>
+                            <th className="py-2.5 px-4 min-w-[320px]">
+                              Deskripsi Pelanggaran Siswa di Kelas (Membolos / Tata Tertib KBM)
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {classStudents.map((st, idx) => {
+                            const resolved = classDailyResolution.byStudentId[st.id];
+                            const status = effectiveRecords[st.id] || 'Hadir';
+                            const isLockedWalas = Boolean(resolved?.isLockedByWalas);
+                            const violationNote = studentViolationNotes[st.id] || '';
+                            const hasViolation = violationNote.trim().length > 0;
+
+                            return (
+                              <tr
+                                key={st.id}
+                                className={
+                                  hasViolation
+                                    ? 'bg-rose-50/50 hover:bg-rose-50/80'
+                                    : status === 'Sakit'
+                                    ? 'bg-blue-50/25'
+                                    : status === 'Izin'
+                                    ? 'bg-amber-50/25'
+                                    : status === 'Alpa'
+                                    ? 'bg-rose-50/25'
+                                    : 'hover:bg-slate-50/80'
+                                }
+                              >
+                                <td className="py-2 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                                <td className="py-2 px-3 font-mono font-medium text-slate-700">{st.nis}</td>
+                                <td className="py-2 px-3">
+                                  <span className="font-semibold text-slate-900 block">{st.name}</span>
+                                  {resolved?.walasNote && (
+                                    <span className="text-[10px] text-blue-700 font-medium">
+                                      Ket. Walas: "{resolved.walasNote}"
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2 text-center text-slate-500 font-mono">{st.gender}</td>
+                                <td className="py-2 px-4 text-center">
+                                  {isPeriod1Session && !isLockedWalas ? (
+                                    <div className="space-y-1">
+                                      <div className="flex items-center justify-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={isFormLocked}
+                                          onClick={() => handleTogglePeriod1Alpa(st.id, false)}
+                                          className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
+                                            status === 'Hadir'
+                                              ? 'bg-emerald-600 text-white font-bold shadow-2xs'
+                                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                          }`}
+                                        >
+                                          Hadir
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isFormLocked}
+                                          onClick={() => handleTogglePeriod1Alpa(st.id, true)}
+                                          className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
+                                            status === 'Alpa'
+                                              ? 'bg-rose-600 text-white font-bold shadow-2xs'
+                                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                          }`}
+                                        >
+                                          Tanpa Ket. (Alpa)
+                                        </button>
+                                      </div>
+                                      {status === 'Alpa' && (
+                                        <span className="block text-[10px] text-rose-700 font-semibold">
+                                          Otomatis terekap ke Walas &amp; jam selanjutnya
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded border text-[11px] font-bold ${
+                                          status === 'Hadir'
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : status === 'Sakit'
+                                            ? 'bg-blue-100 text-blue-800 border-blue-300'
+                                            : status === 'Izin'
+                                            ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                            : 'bg-rose-100 text-rose-800 border-rose-300'
+                                        }`}
+                                      >
+                                        <Lock className="w-3 h-3 shrink-0 opacity-75" />
+                                        <span>{status === 'Alpa' ? 'Tanpa Keterangan (Alpa)' : status}</span>
+                                      </span>
+                                      <span className="block text-[10px] text-slate-500">
+                                        {resolved?.sourceLabel || 'Otomatis Wali Kelas'}
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2 px-4">
+                                  <div className="space-y-1">
+                                    <input
+                                      type="text"
+                                      disabled={isFormLocked}
+                                      value={violationNote}
+                                      onChange={(e) => handleStudentNoteChange(st.id, e.target.value)}
+                                      placeholder={
+                                        isExpiredMissed
+                                          ? 'Terkunci — sesi lewat jam pelajaran (TIDAK ADA DATA)'
+                                          : 'Tulis pelanggaran di kelas (misal: Membolos jam pelajaran, keluar tanpa izin)...'
+                                      }
+                                      className={`w-full px-2.5 py-1 text-xs border rounded-lg focus:outline-none focus:ring-1 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
+                                        hasViolation
+                                          ? 'border-rose-400 bg-rose-50/70 text-rose-900 focus:ring-rose-500 font-medium'
+                                          : 'border-slate-300 bg-white text-slate-900 focus:ring-blue-600'
+                                      }`}
+                                    />
+                                    {!isFormLocked && status === 'Hadir' && !hasViolation && (
+                                      <div className="flex flex-wrap gap-1">
+                                        {QUICK_VIOLATION_CHIPS.map((chip) => (
+                                          <button
+                                            key={chip.label}
+                                            type="button"
+                                            onClick={() => handleStudentNoteChange(st.id, chip.text)}
+                                            className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-800 border border-slate-200 hover:border-rose-200 text-[10px] font-medium cursor-pointer transition-colors"
+                                          >
+                                            + {chip.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {hasViolation && (
+                                      <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-rose-700 bg-rose-100/90 border border-rose-300 px-2 py-0.5 rounded">
+                                        <span className="flex items-center gap-1">
+                                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                                          <span>Tercatat sbg Pelanggaran KBM (tersinkron ke Walas, BK &amp; Kepsek saat disimpan)</span>
+                                        </span>
+                                        {!isFormLocked && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleStudentNoteChange(st.id, '')}
+                                            className="underline text-rose-900 cursor-pointer shrink-0"
+                                          >
+                                            Hapus
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </form>
+              )}
             </>
           )}
         </>
-      )}
-    </>
-  ) : (
-        /* Recap Tab */
+      ) : (
+        /* ==================== RECAP TAB (JURNAL KBM GURU MAPEL) ==================== */
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <span className="text-xs font-bold text-slate-800">
                 {isTeacher
-                  ? `Riwayat Sesi Presensi Anda (${filteredSessions.length} Sesi Terdata)`
-                  : `Riwayat Presensi Seluruh Guru (${filteredSessions.length} Sesi Terdata)`}
+                  ? `Riwayat Jurnal KBM Anda (${filteredSessions.length} Sesi Terdata)`
+                  : `Riwayat Jurnal KBM Seluruh Guru (${filteredSessions.length} Sesi Terdata)`}
               </span>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {isTeacher
-                  ? 'Menampilkan rekaman presensi pembelajaran khusus mata pelajaran dan sesi mengajar Anda.'
-                  : 'Menampilkan data presensi seluruh sesi guru pengampu.'}
+                Menampilkan rekaman jurnal pembelajaran &amp; status kehadiran per sesi KBM.
               </p>
             </div>
 
@@ -1339,7 +1531,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
             )}
           </div>
 
-          {/* Missed / Expired Today Alert in Recap Tab */}
           {todayMissedSessions.length > 0 && (
             <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 space-y-2 shadow-2xs">
               <div className="flex items-center justify-between gap-2">
@@ -1364,7 +1555,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         Kelas {schedule.classId} · {schedule.subjectName}
                       </p>
                       <p className="text-[11px] text-slate-600 font-mono truncate">
-                        {schedule.periodDisplay} ({evaluation.startTime}-{evaluation.endTime} WIB) · {schedule.teacherName}
+                        {schedule.periodDisplay} ({evaluation.startTime}-{evaluation.endTime} WIB)
                       </p>
                     </div>
                     <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 font-mono text-[10px] font-extrabold shrink-0">
@@ -1380,14 +1571,13 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
             {filteredSessions.length === 0 ? (
               <div className="p-8 text-center">
                 <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-xs font-bold text-slate-700">Belum Ada Riwayat Presensi Tersimpan</p>
+                <p className="text-xs font-bold text-slate-700">Belum Ada Riwayat Jurnal KBM Tersimpan</p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Setelah Anda menyimpan presensi pada Form Absensi Sesi, datanya akan tampil di sini.
+                  Setelah Anda menyimpan Jurnal KBM pada Form Jurnal KBM, datanya akan tampil di sini.
                 </p>
               </div>
             ) : (
               <>
-                {/* Mobile View (< md): Card list, no horizontal scroll */}
                 <div className="md:hidden divide-y divide-slate-200">
                   {filteredSessions.map((ses) => {
                     const recs = Object.values(ses.records);
@@ -1401,10 +1591,10 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                       <div key={ses.id} className="p-3.5 space-y-2 bg-white">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-sm text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                            Kelas {ses.classId}
+                            Kelas {ses.classId} · Jam {ses.period}
                           </span>
                           <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                            {rate}% Kehadiran
+                            {rate}% Hadir
                           </span>
                         </div>
                         <div>
@@ -1441,7 +1631,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                   })}
                 </div>
 
-                {/* Desktop View (>= md): Table */}
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
@@ -1450,12 +1639,12 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         <th className="py-2.5 px-3">Kelas</th>
                         <th className="py-2.5 px-4">Mata Pelajaran</th>
                         <th className="py-2.5 px-4">Guru Pengampu</th>
-                        <th className="py-2.5 px-4">Materi / Topik</th>
-                        <th className="py-2.5 px-3 text-center">Hadir</th>
-                        <th className="py-2.5 px-3 text-center">Sakit</th>
-                        <th className="py-2.5 px-3 text-center">Izin</th>
-                        <th className="py-2.5 px-3 text-center">Alpa</th>
-                        <th className="py-2.5 px-4 text-right">Persentase</th>
+                        <th className="py-2.5 px-4">Materi / Topik KBM</th>
+                        <th className="py-2.5 px-3 text-center">H</th>
+                        <th className="py-2.5 px-3 text-center">S</th>
+                        <th className="py-2.5 px-3 text-center">I</th>
+                        <th className="py-2.5 px-3 text-center">A</th>
+                        <th className="py-2.5 px-4 text-right">Hadir (%)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1471,7 +1660,9 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                           <tr key={ses.id} className="hover:bg-slate-50">
                             <td className="py-2 px-3 font-mono text-slate-600">{ses.date}</td>
                             <td className="py-2 px-3 font-bold text-blue-700">{ses.classId}</td>
-                            <td className="py-2 px-4 font-semibold text-slate-900">{ses.subjectName}</td>
+                            <td className="py-2 px-4 font-semibold text-slate-900">
+                              {ses.subjectName} <span className="text-[10px] font-mono text-slate-400">(Jam {ses.period})</span>
+                            </td>
                             <td className="py-2 px-4 text-slate-700">{ses.teacherName}</td>
                             <td className="py-2 px-4 text-slate-600 max-w-xs truncate">{ses.topic}</td>
                             <td className="py-2 px-3 text-center font-mono text-emerald-700 font-semibold">{h}</td>
@@ -1495,4 +1686,3 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
     </div>
   );
 };
-

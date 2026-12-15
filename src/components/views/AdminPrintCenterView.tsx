@@ -52,6 +52,10 @@ import {
   exportAdminCounselingPdf,
   exportAdminSchoolSummaryPdf,
 } from '../../utils/adminIntegratedPdf';
+import {
+  computeDeduplicatedStudentAttendance,
+  isKbmJournalSession,
+} from '../../utils/attendancePolicyHelper';
 
 type MainTab = 'guru_mapel' | 'wali_kelas' | 'guru_bk' | 'rekap_sekolah';
 type MapelSubTab = 'kbm' | 'nilai' | 'piket';
@@ -179,6 +183,7 @@ export const AdminPrintCenterView: React.FC = () => {
     const q = searchTerm.trim().toLowerCase();
     return [...attendanceSessions]
       .filter((ses) => {
+        if (!isKbmJournalSession(ses)) return false;
         if (selectedTeacherObj) {
           const matchCode =
             ses.teacherCode &&
@@ -313,20 +318,18 @@ export const AdminPrintCenterView: React.FC = () => {
 
   const walasAttendanceRows = useMemo(() => {
     return walasClassStudents.map((st) => {
-      let hadir = 0;
-      let sakit = 0;
-      let izin = 0;
-      let alpa = 0;
-      walasAttendanceSessions.forEach((ses) => {
-        const v = ses.records?.[st.id];
-        if (v === 'Hadir') hadir++;
-        else if (v === 'Sakit') sakit++;
-        else if (v === 'Izin') izin++;
-        else if (v === 'Alpa') alpa++;
-      });
-      const total = hadir + sakit + izin + alpa;
-      const pct = total > 0 ? Math.round((hadir / total) * 100) : null;
-      return { student: st, hadir, sakit, izin, alpa, total, pct };
+      const agg = computeDeduplicatedStudentAttendance(st.id, walasAttendanceSessions);
+      const total = agg.totalDays;
+      const pct = total > 0 ? Math.round((agg.hadir / total) * 100) : null;
+      return {
+        student: st,
+        hadir: agg.hadir,
+        sakit: agg.sakit,
+        izin: agg.izin,
+        alpa: agg.alpa,
+        total,
+        pct,
+      };
     });
   }, [walasClassStudents, walasAttendanceSessions]);
 

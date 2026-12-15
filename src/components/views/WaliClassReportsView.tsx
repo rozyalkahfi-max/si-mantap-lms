@@ -11,6 +11,7 @@ import { useAuth } from '../../context/AuthContext';
 import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { PrintReportModal } from '../common/PrintReportModal';
 import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import { computeDeduplicatedStudentAttendance } from '../../utils/attendancePolicyHelper';
 
 export const WaliClassReportsView: React.FC = () => {
   const { students, teachers, classes, grades, attendanceSessions, settings } = useSchool();
@@ -43,24 +44,16 @@ export const WaliClassReportsView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'attendance' | 'grades'>('attendance');
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
-  // Compute REAL attendance stats per student
+  // Compute REAL deduplicated attendance stats per student
   const attendanceData = useMemo(() => {
     const classSessions = myClassId ? attendanceSessions.filter((s) => s.classId === myClassId) : [];
     return classStudents.map((st, idx) => {
-      let h = 0;
-      let s = 0;
-      let i = 0;
-      let a = 0;
-
-      classSessions.forEach((ses) => {
-        const stt = ses.records[st.id];
-        if (stt === 'Hadir') h++;
-        else if (stt === 'Sakit') s++;
-        else if (stt === 'Izin') i++;
-        else if (stt === 'Alpa') a++;
-      });
-
-      const total = h + s + i + a;
+      const agg = computeDeduplicatedStudentAttendance(st.id, classSessions);
+      const h = agg.hadir;
+      const s = agg.sakit;
+      const i = agg.izin;
+      const a = agg.alpa;
+      const total = agg.totalDays;
       const rateNum = total > 0 ? Math.round((h / total) * 100) : null;
       const rate = rateNum !== null ? `${rateNum}%` : '-';
 

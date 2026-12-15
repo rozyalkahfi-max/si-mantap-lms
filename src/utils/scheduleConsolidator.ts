@@ -156,7 +156,8 @@ export function getTeacherConsolidatedSchedules(
 }
 
 /**
- * Checks if a consolidated schedule item has already had attendance submitted for a given date.
+ * Checks if a consolidated schedule item has already had KBM journal submitted for a given date.
+ * Ignores Wali Kelas daily attendance records (WALAS_DAILY_*).
  */
 export function findAttendanceForConsolidated(
   sessions: AttendanceSession[],
@@ -165,6 +166,9 @@ export function findAttendanceForConsolidated(
 ): AttendanceSession | undefined {
   return sessions.find(
     (ses) =>
+      ses.sessionKind !== 'walas_daily' &&
+      !(ses.scheduleId || '').startsWith('WALAS_DAILY_') &&
+      ses.subjectCode !== 'ABSEN_WALAS' &&
       ses.date === date &&
       (ses.scheduleId === item.id ||
         item.allScheduleIds.includes(ses.scheduleId) ||

@@ -18,6 +18,7 @@ import {
   getExpiredMissedSchedules,
   getLocalISODate,
 } from '../../utils/attendanceDeadlineHelper';
+import { isWalasDailySession } from '../../utils/attendancePolicyHelper';
 
 interface RealtimeReportItem {
   id: string;
@@ -84,7 +85,7 @@ export const KepsekRealtimeReportsView: React.FC = () => {
       });
     });
 
-    // 1. Reports from Guru Mapel (Presensi & KBM sessions)
+    // 1. Reports from Wali Kelas (Absensi Harian Resmi) & Guru Mapel (Jurnal KBM)
     attendanceSessions.forEach((ses) => {
       let hadir = 0;
       let sakit = 0;
@@ -101,20 +102,37 @@ export const KepsekRealtimeReportsView: React.FC = () => {
         ? `${ses.date} ${new Date(ses.submittedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`
         : ses.date;
 
-      list.push({
-        id: `REP_KBM_${ses.id}`,
-        sourceType: 'guru_mapel',
-        senderName: ses.teacherName,
-        senderRoleTitle: 'Guru Mata Pelajaran',
-        senderCode: ses.teacherCode,
-        targetClass: ses.classId,
-        timestamp: submittedLabel,
-        title: `Laporan Presensi KBM: ${ses.subjectName} (Kelas ${ses.classId})`,
-        summary: `Sesi Jam Ke-${ses.period} selesai dilaksanakan. ${hadir} Hadir, ${sakit} Sakit, ${izin} Izin, ${alpa} Alpa.`,
-        details: `Guru pengampu ${ses.teacherName} telah menyelesaikan administrasi presensi dan materi: "${ses.topic || 'Pembelajaran reguler'}" di Kelas ${ses.classId}. Jurnal harian terisi lengkap.`,
-        status: 'Terpantau Kepsek',
-        urgency: alpa > 0 ? 'Perhatian' : 'Normal',
-      });
+      if (isWalasDailySession(ses)) {
+        list.push({
+          id: `REP_WALAS_ATT_${ses.id}`,
+          sourceType: 'wali_kelas',
+          senderName: ses.teacherName,
+          senderRoleTitle: `Wali Kelas ${ses.classId}`,
+          senderCode: ses.teacherCode,
+          targetClass: ses.classId,
+          timestamp: submittedLabel,
+          title: `Absensi Harian Wali Kelas: Kelas ${ses.classId}`,
+          summary: `${ses.subjectName} · ${hadir} Hadir, ${sakit} Sakit, ${izin} Izin, ${alpa} Tanpa Keterangan (Alpa).`,
+          details: `Wali Kelas ${ses.teacherName} menyimpan absensi resmi harian Kelas ${ses.classId} (${ses.subjectName}).\nRincian: ${hadir} Hadir, ${sakit} Sakit, ${izin} Izin, ${alpa} Alpa.${ses.notes ? `\nCatatan: ${ses.notes}` : ''}`,
+          status: 'Terpantau Kepsek',
+          urgency: alpa > 0 ? 'Perhatian' : 'Normal',
+        });
+      } else {
+        list.push({
+          id: `REP_KBM_${ses.id}`,
+          sourceType: 'guru_mapel',
+          senderName: ses.teacherName,
+          senderRoleTitle: 'Guru Mata Pelajaran',
+          senderCode: ses.teacherCode,
+          targetClass: ses.classId,
+          timestamp: submittedLabel,
+          title: `Jurnal KBM Guru Mapel: ${ses.subjectName} (Kelas ${ses.classId})`,
+          summary: `Sesi Jam Ke-${ses.period} selesai. Materi: "${ses.topic || 'Pembelajaran reguler'}". (${hadir} H, ${sakit} S, ${izin} I, ${alpa} A)`,
+          details: `Guru pengampu ${ses.teacherName} telah mengisi Jurnal KBM "${ses.topic || 'Pembelajaran reguler'}" di Kelas ${ses.classId} (Jam Ke-${ses.period}).${ses.notes ? `\nCatatan KBM: ${ses.notes}` : ''}`,
+          status: 'Terpantau Kepsek',
+          urgency: alpa > 0 ? 'Perhatian' : 'Normal',
+        });
+      }
     });
 
     // 2. Reports from Guru Pencatat Pelanggaran (Kedisiplinan)

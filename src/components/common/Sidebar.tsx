@@ -226,7 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {
             title: 'Administrasi Pembelajaran',
             items: [
-              { id: 'attendance', label: 'Absensi Siswa (Presensi)', icon: CheckSquare },
+              { id: 'attendance', label: 'Jurnal KBM & Kehadiran', icon: CheckSquare },
               { id: 'rekap_jurnal_guru', label: 'Rekap Jurnal Mengajar', icon: FileText },
               { id: 'grading', label: 'Input Penilaian Siswa', icon: Award },
             ],
@@ -261,7 +261,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title: 'Evaluasi & Nilai',
             items: [
               { id: 'leger', label: 'Leger Nilai Terpadu', icon: FileSpreadsheet },
-              { id: 'wali_attendance', label: 'Rekap Kehadiran Kelas', icon: CheckSquare },
+              { id: 'wali_attendance', label: 'Input Absensi & Rekap Kelas', icon: CheckSquare },
               { id: 'attitude', label: 'Perkembangan Sikap', icon: Sparkles },
             ],
           },
