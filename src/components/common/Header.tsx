@@ -23,6 +23,7 @@ import {
 
 interface HeaderProps {
   currentMenuTitle: string;
+  mobileMenuTitle?: string;
   onToggleSidebar: () => void;
   onNavigateToNotifications?: () => void;
   onNavigateToMenu: (menuId: string) => void;
@@ -30,6 +31,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   currentMenuTitle,
+  mobileMenuTitle,
   onToggleSidebar,
   onNavigateToMenu,
 }) => {
@@ -118,18 +120,30 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="bg-white border-b border-slate-200 sticky top-0 z-30 px-3 sm:px-6 py-2 flex items-center justify-between gap-3 shadow-2xs no-print">
+    <header className="bg-white/95 sm:bg-white backdrop-blur-md sm:backdrop-blur-none border-b border-slate-200 sticky top-0 z-30 h-14 sm:h-auto px-2.5 sm:px-6 sm:py-2 flex items-center justify-between gap-2 sm:gap-3 shadow-2xs no-print">
       {/* Zone 1: Brand & Sidebar Toggle */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 sm:shrink-0">
         <button
           onClick={onToggleSidebar}
-          className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 lg:hidden"
+          className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 active:bg-slate-200/70 lg:hidden shrink-0 cursor-pointer"
           title="Buka Menu"
+          aria-label="Buka Menu"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2">
+        {/* Mobile Compact Active Title & Role */}
+        <div className="flex flex-col min-w-0 sm:hidden">
+          <span className="text-[13px] font-bold text-slate-900 tracking-tight truncate leading-tight">
+            {mobileMenuTitle || currentMenuTitle}
+          </span>
+          <span className="text-[10px] font-medium text-slate-500 truncate leading-tight mt-0.5">
+            {roleLabels[activeRole]}
+          </span>
+        </div>
+
+        {/* Tablet & Desktop Brand Logo */}
+        <div className="hidden sm:flex items-center gap-2">
           {settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl ? (
             <div className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-200/80 p-1 flex items-center justify-center shadow-2xs shrink-0">
               <img
@@ -144,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
               SMP
             </div>
           )}
-          <div className="hidden sm:block">
+          <div>
             <span className="font-bold text-slate-900 text-sm tracking-tight whitespace-nowrap block">
               {settings.appName}
             </span>
@@ -159,8 +173,8 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Zone 2: Live Time & Date Display (Styled Sederhana Namun Menarik) */}
-      <div className="flex items-center gap-2.5">
+      {/* Zone 2: Live Time & Date Display (Tablet & Desktop only to keep mobile header uncluttered) */}
+      <div className="hidden sm:flex items-center gap-2.5">
         <div className="flex items-center gap-2 bg-gradient-to-r from-slate-50 via-blue-50/40 to-slate-50 border border-slate-200/90 rounded-lg px-2.5 sm:px-3 py-1 shadow-2xs">
           <div className="flex items-center gap-1.5 text-slate-500">
             <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -195,7 +209,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Zone 3: Actions & Profile */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         {/* Multi-Role Switcher (if current user has >= 2 available roles) */}
         {currentUser && currentUser.availableRoles.length > 1 && (
           <div className="relative">
@@ -205,7 +219,7 @@ export const Header: React.FC<HeaderProps> = ({
                 setShowNotifMenu(false);
                 setShowUserMenu(false);
               }}
-              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 rounded-lg transition-colors cursor-pointer shrink-0"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 h-9 sm:h-auto sm:py-1.5 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 rounded-xl sm:rounded-lg transition-colors cursor-pointer shrink-0"
               title="Beralih peran tugas (Multi-Role)"
             >
               <Layers className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
@@ -226,7 +240,7 @@ export const Header: React.FC<HeaderProps> = ({
                       switchRole(r);
                       setShowRoleMenu(false);
                     }}
-                    className={`w-full text-left px-3 py-2 rounded-lg font-medium transition-colors flex items-center justify-between ${
+                    className={`w-full text-left px-3 py-2.5 sm:py-2 rounded-lg font-medium transition-colors flex items-center justify-between ${
                       activeRole === r
                         ? 'bg-indigo-50 text-indigo-900 font-bold'
                         : 'text-slate-700 hover:bg-slate-50'
@@ -249,17 +263,18 @@ export const Header: React.FC<HeaderProps> = ({
               setShowRoleMenu(false);
               setShowUserMenu(false);
             }}
-            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg relative transition-colors cursor-pointer"
+            className="w-9 h-9 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl sm:rounded-lg relative transition-colors cursor-pointer"
             title="Notifikasi Sistem"
+            aria-label="Notifikasi Sistem"
           >
-            <Bell className="w-4 h-4" />
+            <Bell className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
             {unreadNotificationCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+              <span className="absolute top-2 right-2 sm:top-1.5 sm:right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
             )}
           </button>
 
           {showNotifMenu && (
-            <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-sm sm:w-96 bg-white rounded-xl shadow-xl border border-slate-200 p-3 z-50 text-xs max-h-96 overflow-y-auto">
+            <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-96 bg-white rounded-2xl sm:rounded-xl shadow-xl border border-slate-200 p-3 z-50 text-xs max-h-[70dvh] sm:max-h-96 overflow-y-auto">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-2">
                 <span className="font-bold text-slate-900">Notifikasi Sistem</span>
                 <span className="text-[10px] text-slate-500 font-mono">
@@ -343,9 +358,10 @@ export const Header: React.FC<HeaderProps> = ({
               setShowRoleMenu(false);
               setShowNotifMenu(false);
             }}
-            className="flex items-center gap-2 p-1 pl-2 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            className="flex items-center gap-2 p-1 sm:pl-2 hover:bg-slate-100 rounded-xl sm:rounded-lg transition-colors cursor-pointer"
+            aria-label="Menu Akun"
           >
-            <div className="w-7 h-7 rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-xs uppercase">
+            <div className="w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-xs uppercase">
               {currentUser?.name?.charAt(0) || 'U'}
             </div>
             <div className="text-left hidden lg:block">
@@ -356,7 +372,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {roleLabels[activeRole]}
               </p>
             </div>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
           </button>
 
           {showUserMenu && (

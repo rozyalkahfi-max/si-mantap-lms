@@ -197,6 +197,60 @@ const MainLayout: React.FC = () => {
     return titles[menu] || 'SI MANTAP LMS';
   };
 
+  const getMobileMenuTitle = (menu: string) => {
+    const shortTitles: Record<string, string> = {
+      admin_dash: 'Dashboard Admin',
+      kepsek_dash: 'Dashboard Kepsek',
+      guru_dash: 'Dashboard Guru',
+      wali_dash: 'Dashboard Walas',
+      bk_dash: 'Dashboard BK',
+      admin_bk_assignment: 'Pembagian BK',
+      students: 'Data Siswa',
+      wali_students: 'Siswa Binaan',
+      teachers: 'Data Guru',
+      classes: 'Data Kelas',
+      subjects: 'Mata Pelajaran',
+      import_excel: 'Import Excel',
+      schedule: activeRole === 'kepala_sekolah' ? 'Jadwal Sekolah' : 'Jadwal Mengajar',
+      guru_schedule: 'Jadwal Mengajar',
+      piket: 'Jadwal Piket',
+      rekap_jurnal_guru: 'Rekap Jurnal',
+      attendance: 'Jurnal KBM',
+      attendance_recap: 'Rekap Kehadiran',
+      wali_attendance: 'Absensi Kelas',
+      academic_analytics: 'Analisis Nilai',
+      grading: 'Input Penilaian',
+      grades_recap: 'Rekap Nilai',
+      leger: 'Leger Nilai',
+      violations: 'Pelanggaran',
+      violations_monitor: 'Pelanggaran',
+      wali_violations: 'Pelanggaran Kelas',
+      counseling: 'Konseling BK',
+      counseling_monitor: 'Pembinaan BK',
+      bk_priority: 'Prioritas BK',
+      bk_sessions: 'Catatan Rahasia',
+      bk_monitoring: 'Monitoring BK',
+      attitude: 'Penilaian Sikap',
+      wali_attitude: 'Sikap Siswa',
+      monitoring: 'Monitoring Kelas',
+      journal: 'Riwayat KBM',
+      realtime_reports: 'Laporan Realtime',
+      admin_print_center: 'Pusat Cetak',
+      admin_data_reset: 'Reset Data',
+      reports: 'Laporan Sekolah',
+      wali_reports: 'Laporan Walas',
+      wali_notes: 'Catatan Walas',
+      wali_class_reports: 'Laporan Kelas',
+      wali_binaan_report: 'Laporan Binaan',
+      bk_binaan_report: 'Laporan BK',
+      users: 'Akun Pengguna',
+      settings: 'Identitas Sekolah',
+      settings_academic: 'Periode Akademik',
+      activity: 'Riwayat Aktivitas',
+    };
+    return shortTitles[menu] || getMenuTitle(menu);
+  };
+
   const renderDefaultDashboard = () => {
     switch (activeRole) {
       case 'kepala_sekolah':
@@ -356,7 +410,7 @@ const MainLayout: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden text-slate-900 font-sans">
+    <div className="flex h-[100dvh] bg-slate-100 overflow-hidden text-slate-900 font-sans">
       {/* Multi-role Portal Selector Modal Gate */}
       {showPortalSelector && (
         <PortalSelectionModal
@@ -377,11 +431,12 @@ const MainLayout: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <Header
           currentMenuTitle={getMenuTitle(currentMenu)}
+          mobileMenuTitle={getMobileMenuTitle(currentMenu)}
           onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
           onNavigateToMenu={(menuId) => setCurrentMenu(menuId)}
         />
 
-        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-28 lg:pb-8">
+        <main className="flex-1 overflow-y-auto px-3 py-3.5 sm:p-6 lg:p-8 pb-20 lg:pb-8">
           <div className="max-w-7xl mx-auto">
             <NotificationManagerBanner onNavigate={(menuId) => setCurrentMenu(menuId)} />
             {renderContent()}

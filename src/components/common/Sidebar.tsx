@@ -59,7 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { currentUser, activeRole } = useAuth();
+  const { currentUser, activeRole, setShowPortalSelector } = useAuth();
   const {
     settings,
     priorityBkStudents,
@@ -343,12 +343,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-40 w-64 bg-slate-900 text-slate-300 flex flex-col justify-between shrink-0 transition-transform duration-200 ease-in-out border-r border-slate-800 no-print ${
+        className={`fixed lg:static top-0 bottom-0 left-0 z-40 h-[100dvh] lg:h-auto w-[280px] max-w-[85vw] lg:w-64 rounded-r-2xl lg:rounded-none bg-slate-900 text-slate-300 flex flex-col shrink-0 transition-transform duration-200 ease-in-out border-r border-slate-800 shadow-2xl lg:shadow-none overflow-hidden no-print ${
           isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         {/* Top: School Badge & Close Button on Mobile */}
-        <div>
+        <div className="shrink-0">
           <div className="p-4 flex items-center justify-between border-b border-slate-800 bg-slate-950/60">
             <div className="flex items-center gap-2.5 min-w-0">
               {settings.logoDashboardUrl || settings.logoAppUrl || settings.logoSchoolUrl ? (
@@ -376,15 +376,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <button
               onClick={onClose}
-              className="lg:hidden p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+              className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              aria-label="Tutup Menu"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
           {/* Role Indicator Banner */}
-          <div className="px-4 py-2.5 bg-slate-800/60 border-b border-slate-800 text-[11px] flex items-center justify-between">
-            <div>
+          <div className="px-4 py-2.5 bg-slate-800/60 border-b border-slate-800 text-[11px] flex items-center justify-between gap-2">
+            <div className="truncate">
               <span className="text-slate-400">Akses: </span>
               <span className="font-bold text-blue-400 uppercase tracking-wider">
                 {activeRole.replace('_', ' ')}
@@ -393,60 +394,73 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="text-slate-300 ml-1 font-mono">({resolvedWalasClassId})</span>
               )}
             </div>
-          </div>
-
-          {/* Navigation Links */}
-          <div className="p-3 overflow-y-auto max-h-[calc(100vh-160px)] space-y-4">
-            {sections.map((sec, secIdx) => (
-              <div key={secIdx}>
-                {sec.title && (
-                  <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    {sec.title}
-                  </div>
-                )}
-                <div className="space-y-0.5">
-                  {sec.items.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = currentMenu === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          onSelectMenu(item.id);
-                          onClose();
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-                          isActive
-                            ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                            : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 truncate">
-                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                          <span className="truncate">{item.label}</span>
-                        </div>
-                        {item.badge !== undefined &&
-                          ((typeof item.badge === 'number' && item.badge > 0) ||
-                            (typeof item.badge === 'string' && item.badge.trim().length > 0)) && (
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono tabular-nums shrink-0 ${
-                              item.badgeColor || 'bg-blue-500 text-white'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+            {currentUser && currentUser.availableRoles.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setShowPortalSelector(true);
+                }}
+                className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 hover:bg-indigo-500/30 text-[10px] font-bold shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3 h-3" />
+                <span>Ganti</span>
+              </button>
+            )}
           </div>
         </div>
 
+        {/* Navigation Links (Proper Flex-1 Scrollable Area) */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-4">
+          {sections.map((sec, secIdx) => (
+            <div key={secIdx}>
+              {sec.title && (
+                <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  {sec.title}
+                </div>
+              )}
+              <div className="space-y-0.5">
+                {sec.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = currentMenu === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        onSelectMenu(item.id);
+                        onClose();
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 lg:py-2 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                          : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 truncate">
+                        <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                        <span className="truncate">{item.label}</span>
+                      </div>
+                      {item.badge !== undefined &&
+                        ((typeof item.badge === 'number' && item.badge > 0) ||
+                          (typeof item.badge === 'string' && item.badge.trim().length > 0)) && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono tabular-nums shrink-0 ${
+                            item.badgeColor || 'bg-blue-500 text-white'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
         {/* Footer: User Quick Status */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950/60 text-xs">
+        <div className="shrink-0 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-3 border-t border-slate-800 bg-slate-950/60 text-xs">
           <div className="flex items-center justify-between">
             <div className="truncate">
               <p className="font-semibold text-white truncate">{currentUser?.name}</p>

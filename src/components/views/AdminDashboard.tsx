@@ -94,73 +94,73 @@ export const AdminDashboard: React.FC<{ onNavigate: (menuId: string) => void }> 
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 rounded-2xl p-6 text-white shadow-lg border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-blue-400 uppercase tracking-widest">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-blue-400 uppercase tracking-widest">
               Portal Administrasi Terpadu
             </span>
             <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-semibold flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3 text-emerald-400" />
-              <span>Data & Pengaturan Terlindungi</span>
+              <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span>Data Terlindungi</span>
             </span>
           </div>
-          <h2 className="text-xl font-bold tracking-tight text-white mt-1">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white mt-1 leading-snug">
             Dashboard Admin Operator IT
           </h2>
-          <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
+          <p className="text-[11px] sm:text-xs text-slate-300 mt-1 max-w-xl leading-relaxed line-clamp-2 sm:line-clamp-none">
             Seluruh data operasional (jadwal mengajar, guru, rombel, nilai, dan absensi) tersimpan aktif dan diproteksi dari pembersihan otomatis. Anda dapat mengunduh salinan cadangan kapan saja.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0 sm:flex-wrap">
           <button
             onClick={() => onNavigate('admin_print_center')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition-colors cursor-pointer"
+            className="col-span-2 sm:col-span-1 justify-center flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl sm:rounded-lg text-xs font-bold shadow-sm transition-colors cursor-pointer"
             title="Cetak seluruh data serahan Guru Mapel, Wali Kelas, dan BK"
           >
-            <Printer className="w-4 h-4" />
+            <Printer className="w-4 h-4 shrink-0" />
             <span>Pusat Cetak Terpadu (PDF)</span>
           </button>
           <button
             onClick={exportDataBackup}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             title="Unduh seluruh data dan pengaturan sebagai berkas JSON cadangan"
           >
-            <Download className="w-4 h-4" />
-            <span>Cadangkan Data</span>
+            <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">Cadangkan Data</span>
           </button>
           <button
             onClick={() => onNavigate('import_excel')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Import Excel</span>
+            <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">Import Excel</span>
           </button>
           <button
             onClick={() => onNavigate('settings')}
-            className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 px-3 py-2 sm:py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-medium transition-colors cursor-pointer"
             title="Buka Pengaturan Sekolah & Cadangan Data"
           >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Pengaturan</span>
+            <Settings className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Pengaturan</span>
           </button>
           <button
             onClick={handleProtectedReset}
-            className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-800/80 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-700 border border-slate-700 text-slate-400 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 px-3 py-2 sm:py-2.5 bg-slate-800/80 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-700 border border-slate-700 text-slate-400 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-medium transition-colors cursor-pointer"
             title="Pengosongan seluruh data termasuk Data Master dengan konfirmasi ketat"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Total</span>
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Reset Total</span>
           </button>
         </div>
       </div>
 
 
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
         <StatCard
           title="Total Siswa"
           value={totalStudents}

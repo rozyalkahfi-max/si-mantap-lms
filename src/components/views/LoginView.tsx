@@ -106,7 +106,7 @@ export const LoginView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen relative overflow-hidden bg-[#051233] flex flex-col justify-center items-center px-4 py-8 sm:p-8 text-slate-100 select-none">
+    <div className="min-h-[100dvh] relative overflow-hidden bg-[#051233] flex flex-col justify-center items-center px-3.5 py-5 sm:p-8 text-slate-100 select-none">
       {/* ==================== BACKGROUND PHOTO LAYER & ATMOSPHERIC SHADOW ==================== */}
       <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
         {/* Base deep royal navy canvas */}
@@ -218,18 +218,18 @@ export const LoginView: React.FC = () => {
       </div>
 
       {/* ==================== TOP-RIGHT LIVE CLOCK & FULL DATE BAR ==================== */}
-      <div className="relative z-20 lg:absolute lg:top-6 lg:right-8 mb-6 lg:mb-0">
-        <div className="inline-flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-2.5 rounded-full bg-[#091d4f]/70 backdrop-blur-md border border-blue-400/25 shadow-[0_10px_32px_rgba(2,8,28,0.5)] text-white">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-blue-200 shrink-0" />
-            <span className="font-mono tabular-nums text-sm sm:text-base font-bold tracking-wider">
+      <div className="relative z-20 lg:absolute lg:top-6 lg:right-8 mb-3.5 sm:mb-5 lg:mb-0">
+        <div className="inline-flex items-center gap-2.5 sm:gap-4 px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full bg-[#091d4f]/75 backdrop-blur-md border border-blue-400/25 shadow-[0_10px_32px_rgba(2,8,28,0.5)] text-white">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-200 shrink-0" />
+            <span className="font-mono tabular-nums text-xs sm:text-base font-bold tracking-wider">
               {timeString}
             </span>
           </div>
-          <span className="w-px h-4 bg-blue-300/30" aria-hidden="true" />
-          <div className="flex items-center gap-2">
-            <CalendarDays className="w-4 h-4 text-blue-200 shrink-0" />
-            <span className="text-xs sm:text-sm font-medium text-blue-50 whitespace-nowrap">
+          <span className="w-px h-3.5 sm:h-4 bg-blue-300/30" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <CalendarDays className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-200 shrink-0" />
+            <span className="text-[11px] sm:text-sm font-medium text-blue-50 whitespace-nowrap">
               {fullDateString}
             </span>
           </div>
@@ -237,10 +237,10 @@ export const LoginView: React.FC = () => {
       </div>
 
       {/* ==================== CENTERED TWO-COLUMN PORTAL LOGIN CARD ==================== */}
-      <div className="relative z-10 w-full max-w-[900px] grid grid-cols-1 md:grid-cols-12 bg-white rounded-2xl shadow-[0_28px_80px_-15px_rgba(2,8,28,0.85)] overflow-hidden border border-white/15 select-text">
-        {/* Left Side: Deep Navy Institutional Panel */}
+      <div className="relative z-10 w-full max-w-[420px] md:max-w-[900px] grid grid-cols-1 md:grid-cols-12 bg-white rounded-2xl shadow-[0_28px_80px_-15px_rgba(2,8,28,0.85)] overflow-hidden border border-white/15 select-text">
+        {/* Left Side: Deep Navy Institutional Panel (Compact header on mobile, full panel on md+ desktop) */}
         <div
-          className="md:col-span-5 p-8 sm:p-10 flex flex-col justify-between text-white relative overflow-hidden"
+          className="md:col-span-5 px-5 py-4 sm:p-6 md:p-10 flex flex-col justify-between text-white relative overflow-hidden"
           style={{
             background:
               'linear-gradient(155deg, #070f26 0%, #0b1c48 48%, #16398c 100%)',
@@ -257,7 +257,7 @@ export const LoginView: React.FC = () => {
           <div className="relative z-10">
             <div className="flex items-center gap-3">
               {loginCardLogo ? (
-                <div className="w-11 h-11 rounded-xl bg-white/95 p-1.5 shadow-md flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-white/95 p-1.5 shadow-md flex items-center justify-center shrink-0">
                   <img
                     src={loginCardLogo}
                     alt={settings.appName || 'Logo Sekolah'}
@@ -266,21 +266,24 @@ export const LoginView: React.FC = () => {
                   />
                 </div>
               ) : (
-                <div className="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-sm tracking-wider shadow-md shrink-0">
+                <div className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-sm tracking-wider shadow-md shrink-0">
                   SMP
                 </div>
               )}
               <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white leading-tight truncate">
+                <h1 className="text-sm sm:text-base md:text-lg font-extrabold tracking-tight text-white leading-tight truncate">
                   {settings.appName || 'SI MANTAP LMS'}
                 </h1>
-                <p className="text-xs text-sky-300/95 font-medium truncate">
+                <p className="text-[11px] md:hidden text-sky-200/90 font-semibold truncate mt-0.5">
+                  {settings.schoolName || 'SMP NEGERI 1 SUKAMARA'}
+                </p>
+                <p className="hidden md:block text-xs text-sky-300/95 font-medium truncate">
                   Sistem Informasi Akademik
                 </p>
               </div>
             </div>
 
-            <div className="mt-8 space-y-3.5">
+            <div className="hidden md:block mt-8 space-y-3.5">
               <h2 className="text-lg sm:text-xl font-extrabold text-white uppercase tracking-tight leading-snug">
                 {settings.schoolName || 'SMP NEGERI 1 SUKAMARA'}
               </h2>
@@ -306,7 +309,7 @@ export const LoginView: React.FC = () => {
             </div>
           </div>
 
-          <div className="relative z-10 pt-6 mt-8 border-t border-white/15 text-[11px] text-blue-200/75 space-y-1">
+          <div className="hidden md:block relative z-10 pt-6 mt-8 border-t border-white/15 text-[11px] text-blue-200/75 space-y-1">
             <p>
               Tahun Pelajaran: {settings.activeAcademicYear || '2026/2027'} (
               {settings.activeSemester || 'Ganjil'})
@@ -316,18 +319,18 @@ export const LoginView: React.FC = () => {
         </div>
 
         {/* Right Side: Clean White Login Form Panel */}
-        <div className="md:col-span-7 p-8 sm:p-11 flex flex-col justify-center bg-white text-slate-900">
+        <div className="md:col-span-7 p-5 sm:p-7 md:p-11 flex flex-col justify-center bg-white text-slate-900">
           <div className="w-full max-w-[390px] mx-auto">
-            <div className="flex items-center justify-between gap-3 mb-7">
+            <div className="flex items-center justify-between gap-3 mb-5 md:mb-7">
               <div>
-                <h3 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                <h3 className="text-lg sm:text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
                   Masuk ke Portal
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Silakan masuk menggunakan akun resmi sekolah Anda
+                <p className="text-xs text-slate-500 mt-0.5 md:mt-1">
+                  Masuk menggunakan akun resmi sekolah Anda
                 </p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100/90 text-blue-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-blue-50 border border-blue-100/90 text-blue-600 flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-5 h-5" />
               </div>
             </div>
@@ -338,7 +341,7 @@ export const LoginView: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-3.5 md:space-y-4">
               <div>
                 <label
                   htmlFor="login-identifier"
@@ -356,7 +359,7 @@ export const LoginView: React.FC = () => {
                     required
                     autoComplete="username"
                     placeholder="Masukkan email atau username"
-                    className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
+                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-base sm:text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
                   />
                 </div>
               </div>
@@ -378,13 +381,13 @@ export const LoginView: React.FC = () => {
                     required
                     autoComplete="current-password"
                     placeholder="Masukkan kata sandi"
-                    className="w-full pl-10 pr-10 py-2.5 text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
+                    className="w-full min-h-[44px] pl-10 pr-11 py-2.5 text-base sm:text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -394,16 +397,19 @@ export const LoginView: React.FC = () => {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3 px-4 mt-2 bg-[#1254f5] hover:bg-[#0d44cc] active:scale-[0.99] text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="w-full min-h-[46px] py-3 px-4 mt-1.5 md:mt-2 bg-[#1254f5] hover:bg-[#0d44cc] active:scale-[0.99] text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <span>{isLoading ? 'Memverifikasi...' : 'Masuk'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
 
-            <div className="mt-8 pt-5 border-t border-slate-100 text-center">
+            <div className="mt-5 pt-4 md:mt-8 md:pt-5 border-t border-slate-100 text-center space-y-1">
               <p className="text-[11px] text-slate-400">
                 Akses dan pengelolaan akun ditangani oleh Administrator Sekolah.
+              </p>
+              <p className="md:hidden text-[10px] text-slate-400 font-medium">
+                TP {settings.activeAcademicYear || '2026/2027'} · Semester {settings.activeSemester || 'Ganjil'}
               </p>
             </div>
           </div>

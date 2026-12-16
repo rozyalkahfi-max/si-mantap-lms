@@ -152,28 +152,28 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
       : 'Belum ada rombel';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Executive Welcome Banner */}
-      <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 rounded-2xl p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
         <div>
-          <span className="text-xs font-semibold text-blue-400 uppercase tracking-widest">
+          <span className="text-[11px] sm:text-xs font-semibold text-blue-400 uppercase tracking-widest">
             Executive Leadership Console
           </span>
-          <h2 className="text-xl font-bold tracking-tight text-white mt-1">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white mt-1 leading-snug">
             Dashboard Eksekutif Kepala Sekolah
           </h2>
-          <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
+          <p className="text-[11px] sm:text-xs text-slate-300 mt-1 max-w-xl leading-relaxed line-clamp-2 sm:line-clamp-none">
             Pemantauan langsung seluruh aktivitas sekolah, kehadiran real-time hari ini, absensi melewati jam pelajaran (TIDAK ADA DATA), capaian hasil belajar, dan mitigasi pelanggaran siswa {settings.schoolName}.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="px-3 py-2 bg-white/10 rounded-xl border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 font-mono">
-            <Clock className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Jam Aplikasi: <strong className="text-white">{currentClockLabel} WIB</strong></span>
+          <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white/10 rounded-xl border border-white/10 text-[11px] sm:text-xs text-slate-200 flex items-center gap-1.5 font-mono">
+            <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span><span className="hidden sm:inline">Jam Aplikasi: </span><strong className="text-white">{currentClockLabel} WIB</strong></span>
           </div>
-          <div className="px-3.5 py-2 bg-white/10 rounded-xl border border-white/10 text-xs text-slate-200">
-            <span>Tahun Ajaran: </span>
+          <div className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-white/10 rounded-xl border border-white/10 text-[11px] sm:text-xs text-slate-200">
+            <span className="hidden sm:inline">Tahun Ajaran: </span>
             <strong className="text-white font-mono">{settings.activeAcademicYear} ({settings.activeSemester})</strong>
           </div>
         </div>
@@ -225,14 +225,14 @@ export const KepsekDashboard: React.FC<{ onNavigate: (menuId: string) => void }>
         />
         <div
           onClick={() => onNavigate('realtime_reports')}
-          className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col justify-between hover:bg-emerald-100/70 transition-colors cursor-pointer"
+          className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 sm:p-4 flex flex-col justify-between hover:bg-emerald-100/70 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">Laporan Realtime</span>
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
           </div>
-          <span className="text-xl font-bold font-mono text-emerald-950 mt-1">Live Feed</span>
-          <span className="text-[10px] text-emerald-700 underline font-semibold mt-1">Pantau Laporan Masuk →</span>
+          <span className="text-lg sm:text-xl font-bold font-mono text-emerald-950 mt-1 leading-tight">Live Feed</span>
+          <span className="text-[10px] text-emerald-700 underline font-semibold mt-1 truncate">Pantau Laporan →</span>
         </div>
       </div>
 

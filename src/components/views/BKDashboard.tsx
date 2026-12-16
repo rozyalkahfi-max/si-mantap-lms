@@ -112,31 +112,31 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
   }, [myBkStudents, studentSearch, selectedClassFilter]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Banner */}
-      <div className="bg-gradient-to-r from-rose-950 via-slate-900 to-rose-900 rounded-2xl p-6 text-white shadow-lg border border-rose-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-rose-950 via-slate-900 to-rose-900 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-rose-800 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-semibold mb-2 backdrop-blur-sm border border-rose-400/20">
+          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full bg-rose-500/20 text-rose-300 text-[11px] sm:text-xs font-semibold mb-1.5 sm:mb-2 backdrop-blur-sm border border-rose-400/20">
             <HeartHandshake className="w-3.5 h-3.5" />
             Portal Bimbingan Konseling (BK)
           </div>
-          <h2 className="text-xl md:text-2xl font-bold tracking-tight text-white mt-0.5">
+          <h2 className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-white mt-0.5 leading-snug">
             Dashboard Guru BK: {currentUser?.name}
           </h2>
-          <p className="text-xs text-rose-200 mt-1 max-w-2xl leading-relaxed">
+          <p className="text-[11px] sm:text-xs text-rose-200 mt-1 max-w-2xl leading-relaxed line-clamp-2 sm:line-clamp-none">
             Menampilkan data siswa dan rombel binaan khusus Anda. Laporan pelanggaran dari guru mapel dan wali kelas untuk siswa binaan Anda akan langsung terhubung secara realtime ke portal ini.
           </p>
 
           {/* Rombel tags */}
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-semibold text-rose-300 mr-1 flex items-center gap-1">
+          <div className="mt-2.5 sm:mt-3 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] sm:text-xs font-semibold text-rose-300 mr-1 flex items-center gap-1">
               <Layers className="w-3.5 h-3.5" /> Rombel Binaan:
             </span>
             {myBkClasses.length > 0 ? (
               myBkClasses.map((cid) => (
                 <span
                   key={cid}
-                  className="px-2.5 py-0.5 bg-rose-500/20 border border-rose-400/30 text-white rounded-lg text-xs font-bold font-mono"
+                  className="px-2 sm:px-2.5 py-0.5 bg-rose-500/20 border border-rose-400/30 text-white rounded-lg text-[11px] sm:text-xs font-bold font-mono"
                 >
                   Kelas {cid}
                 </span>
@@ -147,20 +147,20 @@ export const BKDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = (
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 flex-shrink-0">
           <button
             onClick={() => onNavigate('bk_binaan_report')}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/25 rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/25 rounded-xl text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
-            <FileDown className="w-4 h-4" />
-            <span>Laporan Binaan BK</span>
+            <FileDown className="w-4 h-4 shrink-0" />
+            <span className="truncate">Laporan BK</span>
           </button>
           <button
             onClick={() => onNavigate('counseling')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-lg transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[11px] sm:text-xs font-bold shadow-lg transition-colors cursor-pointer"
           >
-            <HeartHandshake className="w-4 h-4" />
-            <span>Tangani Kasus BK</span>
+            <HeartHandshake className="w-4 h-4 shrink-0" />
+            <span className="truncate">Tangani Kasus</span>
           </button>
         </div>
       </div>

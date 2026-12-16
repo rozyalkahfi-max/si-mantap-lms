@@ -140,48 +140,48 @@ export const WaliKelasDashboard: React.FC<{ onNavigate: (menuId: string) => void
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Banner */}
-      <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-blue-900 rounded-2xl p-5 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-blue-900 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
         <div>
-          <span className="text-xs font-semibold text-indigo-400 uppercase tracking-widest">
+          <span className="text-[11px] sm:text-xs font-semibold text-indigo-400 uppercase tracking-widest">
             Portal Wali Kelas
           </span>
-          <h2 className="text-xl font-bold tracking-tight text-white mt-1">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white mt-1 leading-snug">
             Dashboard Wali Kelas {myClassId}
           </h2>
-          <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
+          <p className="text-[11px] sm:text-xs text-slate-300 mt-1 max-w-xl leading-relaxed line-clamp-2 sm:line-clamp-none">
             Wali Kelas: <strong className="text-white">{currentUser?.name}</strong> · Mengelola perkembangan akademik, kehadiran, kedisiplinan, dan budi pekerti {classStudents.length} peserta didik.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <button
             onClick={() => onNavigate('wali_attendance')}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            className="col-span-2 sm:col-span-1 justify-center flex items-center gap-1.5 px-3.5 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
             <CheckSquare className="w-3.5 h-3.5" />
             <span>Input Absensi Harian</span>
           </button>
           <button
             onClick={() => onNavigate('wali_binaan_report')}
-            className="flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
-            <FileDown className="w-3.5 h-3.5" />
-            <span>Laporan Binaan Siswa</span>
+            <FileDown className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Laporan Binaan</span>
           </button>
           <button
             onClick={() => onNavigate('wali_class_reports')}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="justify-center flex items-center gap-1.5 px-3 sm:px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
-            <FileText className="w-3.5 h-3.5" />
-            <span>Laporan Kelas Binaan</span>
+            <FileText className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Laporan Kelas</span>
           </button>
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
         <StatCard
           title="Total Siswa"
           value={`${classStudents.length} Siswa`}

@@ -159,22 +159,22 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
   }, [myConsolidatedSchedules]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-950 rounded-2xl p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-950 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-blue-400 uppercase tracking-widest">
-              Portal Guru Pengampu Terintegrasi
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-blue-400 uppercase tracking-widest">
+              Portal Guru Pengampu
             </span>
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/30">
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/30">
               Hari Ini: {todayDayName}
             </span>
           </div>
-          <h2 className="text-xl font-bold tracking-tight text-white mt-1">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white mt-1 leading-snug">
             Selamat Datang, {teacherName}
           </h2>
-          <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+          <p className="text-[11px] sm:text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
             Kode Guru: <strong className="text-white font-mono">{teacherCode || '-'}</strong> · Mengampu <strong className="text-white">{teacherSubject}</strong> · Tahun Ajaran {settings.activeAcademicYear} ({settings.activeSemester})
           </p>
         </div>
@@ -182,7 +182,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => onNavigate('attendance')}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="w-full md:w-auto justify-center flex items-center gap-2 px-4 py-2.5 sm:py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl sm:rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <CheckSquare className="w-4 h-4" />
             <span>Isi Jurnal KBM</span>
@@ -191,7 +191,7 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
       </div>
 
       {/* KPI Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
         <StatCard
           title={`Jadwal Hari ${selectedDay}`}
           value={`${daySchedules.length} Sesi KBM`}
@@ -223,10 +223,10 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
       </div>
 
       {/* Day Selector & Daily Teaching Schedule */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 shadow-xs space-y-3.5 sm:space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-100 pb-3.5 sm:pb-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-slate-900">
                 Jadwal KBM Hari {selectedDay}
               </h3>
@@ -236,14 +236,14 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-relaxed">
               Struktur jam sekolah hari {selectedDay}: <strong className="text-slate-700">{selectedDayLessonCount} Jam Pelajaran</strong> + <strong className="text-amber-700">{selectedDayBreakCount} Istirahat</strong>. Klik jadwal mengajar Anda untuk langsung membuka lembar presensi.
             </p>
           </div>
 
           <button
             onClick={() => onNavigate('guru_schedule')}
-            className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer shrink-0 self-start sm:self-center"
           >
             <span>Lihat Matriks Mingguan Penuh</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -251,10 +251,10 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
         </div>
 
         {/* Day Pills Switcher */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-600 mr-1 flex items-center gap-1">
+        <div className="flex sm:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+          <span className="text-xs font-semibold text-slate-600 mr-1 flex items-center gap-1 shrink-0">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            Pilih Hari:
+            <span className="hidden sm:inline">Pilih Hari:</span>
           </span>
           {DAYS_LIST.map((day) => {
             const isSelected = selectedDay === day;

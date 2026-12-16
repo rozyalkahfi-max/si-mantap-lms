@@ -37,17 +37,19 @@ export const StatCard: React.FC<StatCardProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs hover:border-slate-300 transition-colors">
-      <div className="flex items-start justify-between">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</p>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
+    <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 shadow-xs hover:border-slate-300 transition-colors flex flex-col justify-between">
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-1 min-w-0">
+          <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 leading-snug line-clamp-1">
+            {title}
+          </p>
+          <div className="flex items-baseline gap-1.5 sm:gap-2 flex-wrap">
+            <span className="text-lg sm:text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight leading-tight">
               {value}
             </span>
             {trend && (
               <span
-                className={`text-xs font-medium tabular-nums ${
+                className={`text-[11px] sm:text-xs font-medium tabular-nums ${
                   trend.isPositive ? 'text-emerald-600' : 'text-rose-600'
                 }`}
               >
@@ -56,13 +58,13 @@ export const StatCard: React.FC<StatCardProps> = ({
             )}
           </div>
         </div>
-        <div className={`p-2.5 rounded-lg border ${getIconColor()}`}>
-          <Icon className="w-5 h-5" />
+        <div className={`p-1.5 sm:p-2.5 rounded-lg border shrink-0 ${getIconColor()}`}>
+          <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
         </div>
       </div>
       {subtitle && (
-        <p className="text-xs text-slate-500 mt-3 pt-3 border-t border-slate-100 flex items-center gap-1.5">
-          <span>{subtitle}</span>
+        <p className="text-[11px] sm:text-xs text-slate-500 mt-2 pt-2 sm:mt-3 sm:pt-3 border-t border-slate-100 flex items-center gap-1.5">
+          <span className="truncate">{subtitle}</span>
         </p>
       )}
     </div>
