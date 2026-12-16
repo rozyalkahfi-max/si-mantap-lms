@@ -159,9 +159,11 @@ export interface GatePicketScheduleItem {
 export type PicketJournalCategory = 'kejadian_umum' | 'izin_siswa' | 'pelanggaran_siswa';
 
 export type PicketLeaveType =
-  | 'Izin Keluar Sementara'
-  | 'Izin Pulang Cepat'
+  | 'Sakit (Tidak Masuk / Surat)'
+  | 'Izin (Tidak Masuk / Surat)'
   | 'Sakit (Pulang)'
+  | 'Izin Pulang Cepat'
+  | 'Izin Keluar Sementara'
   | 'Keperluan Keluarga'
   | 'Lainnya';
 
@@ -182,6 +184,8 @@ export interface PicketJournalEntry {
   leaveType?: PicketLeaveType;
   leaveReason?: string;
   escortInfo?: string;
+  /** Otomatis sinkron ke status absensi Wali Kelas & Guru Mapel ('Sakit' | 'Izin' | 'none') */
+  syncedAttendanceStatus?: 'Sakit' | 'Izin' | 'none';
   returnStatus?: 'Belum Kembali' | 'Sudah Kembali' | 'Pulang';
   returnedAt?: string;
   violationId?: string;

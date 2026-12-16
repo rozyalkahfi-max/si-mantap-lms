@@ -73,11 +73,49 @@ import {
 const PICKET_DAYS: PicketDay[] = SCHOOL_DAYS;
 
 const LEAVE_TYPES: PicketLeaveType[] = [
-  'Izin Keluar Sementara',
-  'Izin Pulang Cepat',
+  'Sakit (Tidak Masuk / Surat)',
+  'Izin (Tidak Masuk / Surat)',
   'Sakit (Pulang)',
+  'Izin Pulang Cepat',
+  'Izin Keluar Sementara',
   'Keperluan Keluarga',
   'Lainnya',
+];
+
+const getDefaultSyncedAttendance = (lt: PicketLeaveType): 'Sakit' | 'Izin' | 'none' => {
+  if (lt === 'Izin Keluar Sementara') return 'none';
+  if (lt.toLowerCase().includes('sakit')) return 'Sakit';
+  return 'Izin';
+};
+
+const QUICK_PICKET_VIOLATIONS: Array<{
+  label: string;
+  type: string;
+  category: ViolationRecord['category'];
+  points: number;
+  desc: string;
+}> = [
+  {
+    label: 'Siswa Membolos (+15)',
+    type: 'Membolos Jam Pelajaran',
+    category: 'Sedang',
+    points: 15,
+    desc: 'Siswa dilaporkan membolos / tidak mengikuti jam pelajaran di kelas.',
+  },
+  {
+    label: 'Keluar Tanpa Izin (+10)',
+    type: 'Keluar Lingkungan Sekolah Tanpa Izin',
+    category: 'Sedang',
+    points: 10,
+    desc: 'Siswa kedapatan keluar kelas / lingkungan sekolah tanpa izin guru piket.',
+  },
+  {
+    label: 'Terlambat (+5)',
+    type: 'Terlambat Masuk Sekolah',
+    category: 'Ringan',
+    points: 5,
+    desc: 'Siswa datang terlambat melewati batas jam masuk sekolah.',
+  },
 ];
 
 const getCurrentTimeHHMM = (): string => {
@@ -250,6 +288,7 @@ export const PicketView: React.FC = () => {
     leaveType: PicketLeaveType;
     leaveReason: string;
     escortInfo: string;
+    syncedAttendanceStatus: 'Sakit' | 'Izin' | 'none';
     violationRuleId: string;
     violationType: string;
     violationCategory: ViolationRecord['category'];
@@ -263,9 +302,10 @@ export const PicketView: React.FC = () => {
     category: 'izin_siswa',
     classId: '',
     studentId: '',
-    leaveType: 'Izin Pulang Cepat',
+    leaveType: 'Sakit (Tidak Masuk / Surat)',
     leaveReason: '',
     escortInfo: '',
+    syncedAttendanceStatus: 'Sakit',
     violationRuleId: '',
     violationType: '',
     violationCategory: 'Ringan',
@@ -297,9 +337,10 @@ export const PicketView: React.FC = () => {
       category: presetCategory,
       classId: classes[0]?.classId || '',
       studentId: '',
-      leaveType: 'Izin Pulang Cepat',
+      leaveType: 'Sakit (Tidak Masuk / Surat)',
       leaveReason: '',
       escortInfo: '',
+      syncedAttendanceStatus: 'Sakit',
       violationRuleId: '',
       violationType: '',
       violationCategory: 'Ringan',
@@ -550,6 +591,10 @@ export const PicketView: React.FC = () => {
 
     const isTemporaryOut =
       journalForm.category === 'izin_siswa' && journalForm.leaveType === 'Izin Keluar Sementara';
+    const isNotAttendingLetter =
+      journalForm.category === 'izin_siswa' &&
+      (journalForm.leaveType === 'Sakit (Tidak Masuk / Surat)' ||
+        journalForm.leaveType === 'Izin (Tidak Masuk / Surat)');
 
     const entryPayload: Omit<PicketJournalEntry, 'id' | 'createdAt'> = {
       date: journalForm.date,
@@ -567,10 +612,14 @@ export const PicketView: React.FC = () => {
       leaveType: journalForm.category === 'izin_siswa' ? journalForm.leaveType : undefined,
       leaveReason: journalForm.category === 'izin_siswa' ? journalForm.leaveReason.trim() : undefined,
       escortInfo: journalForm.category === 'izin_siswa' ? journalForm.escortInfo.trim() || undefined : undefined,
+      syncedAttendanceStatus:
+        journalForm.category === 'izin_siswa' ? journalForm.syncedAttendanceStatus : undefined,
       returnStatus:
         journalForm.category === 'izin_siswa'
           ? isTemporaryOut
             ? 'Belum Kembali'
+            : isNotAttendingLetter
+            ? undefined
             : 'Pulang'
           : undefined,
       violationType:
@@ -616,9 +665,13 @@ export const PicketView: React.FC = () => {
         `Jurnal piket & +${journalForm.violationPoints} poin pelanggaran untuk ${selectedStudent?.name} tersimpan dan terintegrasi ke Wali Kelas & BK.`
       );
     } else if (journalForm.category === 'izin_siswa') {
+      const syncMsg =
+        journalForm.syncedAttendanceStatus === 'Sakit' || journalForm.syncedAttendanceStatus === 'Izin'
+          ? ` Status absensi otomatis diubah menjadi ${journalForm.syncedAttendanceStatus.toUpperCase()} di Wali Kelas & seluruh Guru Mapel.`
+          : '';
       showToast(
         'success',
-        `Laporan ${journalForm.leaveType} untuk ${selectedStudent?.name} (${selectedStudent?.classId}) tersimpan dan otomatis terkirim ke Wali Kelas.`
+        `Laporan ${journalForm.leaveType} untuk ${selectedStudent?.name} (${selectedStudent?.classId}) tersimpan.${syncMsg}`
       );
     } else {
       showToast('success', 'Jurnal kejadian piket berhasil disimpan ke Supabase.');
@@ -1773,6 +1826,19 @@ export const PicketView: React.FC = () => {
                               Kelas {entry.classId}
                             </span>
                           )}
+                          {entry.category === 'izin_siswa' &&
+                            (entry.syncedAttendanceStatus === 'Sakit' ||
+                              entry.syncedAttendanceStatus === 'Izin') && (
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                  entry.syncedAttendanceStatus === 'Sakit'
+                                    ? 'bg-blue-100 text-blue-800 border-blue-300'
+                                    : 'bg-amber-100 text-amber-800 border-amber-300'
+                                }`}
+                              >
+                                Absensi Walas → {entry.syncedAttendanceStatus}
+                              </span>
+                            )}
                           {entry.category === 'izin_siswa' && entry.returnStatus && (
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
@@ -1934,12 +2000,26 @@ export const PicketView: React.FC = () => {
                     <span>
                       Dilaporkan oleh Guru Piket: <strong className="text-slate-800">{entry.teacherName}</strong> ({formatJamKeDisplay(entry.picketPeriod)})
                     </span>
-                    {entry.returnStatus && (
-                      <span className="font-semibold text-indigo-800">
-                        Status: {entry.returnStatus}
-                        {entry.returnedAt ? ` (${entry.returnedAt} WIB)` : ''}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(entry.syncedAttendanceStatus === 'Sakit' ||
+                        entry.syncedAttendanceStatus === 'Izin') && (
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            entry.syncedAttendanceStatus === 'Sakit'
+                              ? 'bg-blue-100 text-blue-800 border-blue-300'
+                              : 'bg-amber-100 text-amber-800 border-amber-300'
+                          }`}
+                        >
+                          Status Absensi → {entry.syncedAttendanceStatus}
+                        </span>
+                      )}
+                      {entry.returnStatus && (
+                        <span className="font-semibold text-indigo-800">
+                          Status: {entry.returnStatus}
+                          {entry.returnedAt ? ` (${entry.returnedAt} WIB)` : ''}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -2397,8 +2477,8 @@ export const PicketView: React.FC = () => {
                     }`}
                   >
                     <LogOut className="w-4 h-4 text-amber-600 mb-1" />
-                    <span className="font-bold block">Izin Keluar / Pulang</span>
-                    <span className="text-[10px] opacity-80">Terkirim ke Wali Kelas</span>
+                    <span className="font-bold block">Sakit / Izin Siswa</span>
+                    <span className="text-[10px] opacity-80">Otomatis ubah absensi Walas</span>
                   </button>
 
                   <button
@@ -2530,20 +2610,22 @@ export const PicketView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Conditional Section: Izin Keluar / Pulang */}
+              {/* Conditional Section: Sakit / Izin Siswa */}
               {journalForm.category === 'izin_siswa' && (
                 <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-amber-950 mb-1">Jenis Izin *</label>
+                      <label className="block font-semibold text-amber-950 mb-1">Jenis Sakit / Izin *</label>
                       <select
                         value={journalForm.leaveType}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextLeave = e.target.value as PicketLeaveType;
                           setJournalForm({
                             ...journalForm,
-                            leaveType: e.target.value as PicketLeaveType,
-                          })
-                        }
+                            leaveType: nextLeave,
+                            syncedAttendanceStatus: getDefaultSyncedAttendance(nextLeave),
+                          });
+                        }}
                         className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                       >
                         {LEAVE_TYPES.map((lt) => (
@@ -2555,32 +2637,89 @@ export const PicketView: React.FC = () => {
                     </div>
                     <div>
                       <label className="block font-semibold text-amber-950 mb-1">
-                        Penjemput / Keterangan (Opsional)
+                        Penjemput / Bukti Surat (Opsional)
                       </label>
                       <input
                         type="text"
                         value={journalForm.escortInfo}
                         onChange={(e) => setJournalForm({ ...journalForm, escortInfo: e.target.value })}
-                        placeholder="Misal: Dijemput orang tua / surat izin"
+                        placeholder="Misal: Surat dokter / dijemput orang tua / info WA"
                         className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                       />
                     </div>
                   </div>
+
+                  <div>
+                    <label className="block font-semibold text-amber-950 mb-1.5">
+                      Sinkronisasi Otomatis Status Absensi Wali Kelas &amp; Guru Mapel
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJournalForm({ ...journalForm, syncedAttendanceStatus: 'Sakit' })
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                          journalForm.syncedAttendanceStatus === 'Sakit'
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-blue-50'
+                        }`}
+                      >
+                        Ubah Absensi → Sakit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJournalForm({ ...journalForm, syncedAttendanceStatus: 'Izin' })
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                          journalForm.syncedAttendanceStatus === 'Izin'
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'
+                        }`}
+                      >
+                        Ubah Absensi → Izin
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJournalForm({ ...journalForm, syncedAttendanceStatus: 'none' })
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                          journalForm.syncedAttendanceStatus === 'none'
+                            ? 'bg-slate-700 text-white border-slate-700 shadow-2xs'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        Tetap Hadir (Keluar Sebentar)
+                      </button>
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block font-semibold text-amber-950 mb-1">
-                      Alasan Keluar / Pulang *
+                      Alasan Sakit / Izin *
                     </label>
                     <textarea
                       rows={2}
                       required
                       value={journalForm.leaveReason}
                       onChange={(e) => setJournalForm({ ...journalForm, leaveReason: e.target.value })}
-                      placeholder="Tuliskan alasan lengkap siswa izin keluar atau pulang lebih awal..."
+                      placeholder="Tuliskan alasan lengkap siswa sakit, izin tidak masuk, atau pulang lebih awal..."
                       className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   </div>
-                  <p className="text-[10px] text-amber-800">
-                    Laporan ini otomatis terkirim ke Dashboard & Notifikasi <strong>Wali Kelas {journalForm.classId || 'terkait'}</strong> lengkap dengan Hari, Tanggal, dan Jam kejadian.
+                  <p className="text-[10px] text-amber-900 leading-relaxed">
+                    {journalForm.syncedAttendanceStatus === 'Sakit' ||
+                    journalForm.syncedAttendanceStatus === 'Izin' ? (
+                      <>
+                        ✓ Laporan ini otomatis terkirim ke <strong>Wali Kelas {journalForm.classId || 'terkait'}</strong> dan <strong>langsung mengubah status kehadiran siswa menjadi {journalForm.syncedAttendanceStatus.toUpperCase()}</strong> di Absensi Wali Kelas serta seluruh Guru Mapel hari ini.
+                      </>
+                    ) : (
+                      <>
+                        Laporan ini otomatis terkirim ke Dashboard &amp; Notifikasi <strong>Wali Kelas {journalForm.classId || 'terkait'}</strong> tanpa mengubah status hadir harian siswa.
+                      </>
+                    )}
                   </p>
                 </div>
               )}
@@ -2588,6 +2727,33 @@ export const PicketView: React.FC = () => {
               {/* Conditional Section: Pelanggaran Siswa */}
               {journalForm.category === 'pelanggaran_siswa' && (
                 <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3">
+                  <div>
+                    <label className="block font-semibold text-rose-950 mb-1.5">
+                      Isi Cepat Laporan Piket (Membolos / Pelanggaran)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_PICKET_VIOLATIONS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            setJournalForm((prev) => ({
+                              ...prev,
+                              violationRuleId: '',
+                              violationType: preset.type,
+                              violationCategory: preset.category,
+                              violationPoints: preset.points,
+                              description: prev.description.trim() ? prev.description : preset.desc,
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          + {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {violationRules.length > 0 && (
                     <div>
                       <label className="block font-semibold text-rose-950 mb-1">

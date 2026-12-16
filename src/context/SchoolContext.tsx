@@ -2781,14 +2781,183 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createdViolationId = `PKT_VIO_${Date.now()}`;
     }
 
+    // Resolve automatic attendance status update for Sakit / Izin reported by Guru Piket
+    let resolvedSyncStatus: 'Sakit' | 'Izin' | null = null;
+    if (entry.category === 'izin_siswa' && entry.studentId && entry.classId && entry.date) {
+      if (entry.syncedAttendanceStatus === 'Sakit' || entry.syncedAttendanceStatus === 'Izin') {
+        resolvedSyncStatus = entry.syncedAttendanceStatus;
+      } else if (entry.syncedAttendanceStatus !== 'none') {
+        if (entry.leaveType === 'Izin Keluar Sementara') {
+          resolvedSyncStatus = null;
+        } else if ((entry.leaveType || '').toLowerCase().includes('sakit')) {
+          resolvedSyncStatus = 'Sakit';
+        } else {
+          resolvedSyncStatus = 'Izin';
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
     const newEntry: PicketJournalEntry = {
       ...entry,
+      syncedAttendanceStatus:
+        entry.category === 'izin_siswa'
+          ? resolvedSyncStatus || 'none'
+          : entry.syncedAttendanceStatus,
       id: generateUniqueRecordId('PKTJ'),
       violationId: createdViolationId,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     setPicketJournals((prev) => [newEntry, ...prev]);
+
+    // Auto-sync Sakit / Izin from Guru Piket directly into Wali Kelas daily attendance & Guru Mapel KBM sessions!
+    if (resolvedSyncStatus && newEntry.studentId && newEntry.classId && newEntry.date) {
+      const cleanClass = newEntry.classId.trim().toUpperCase();
+      const cleanDate = newEntry.date.trim().slice(0, 10);
+      const dayName = getIndonesianDayFromDate(cleanDate);
+      const matchedClass = classes.find((c) => c.classId.trim().toUpperCase() === cleanClass);
+      const classStudentsList = students.filter(
+        (s) => s.classId.trim().toUpperCase() === cleanClass
+      );
+
+      // Determine target Wali Kelas slot(s) for this date & time
+      const targetSlots: WalasAttendanceSlot[] = [];
+      if (dayName === 'Jumat') {
+        const isFullDayLetter =
+          newEntry.leaveType === 'Sakit (Tidak Masuk / Surat)' ||
+          newEntry.leaveType === 'Izin (Tidak Masuk / Surat)';
+        const [hhStr, mmStr] = (newEntry.incidentTime || '07:30').split(':');
+        const incidentMins = (parseInt(hhStr || '7', 10) || 7) * 60 + (parseInt(mmStr || '30', 10) || 0);
+        const periodNum = parseInt(newEntry.picketPeriod || '', 10);
+        if (isFullDayLetter) {
+          targetSlots.push('jumat_sesi_1', 'jumat_sesi_2');
+        } else if (incidentMins >= 12 * 60 + 30 || (!isNaN(periodNum) && periodNum >= 6)) {
+          targetSlots.push('jumat_sesi_2');
+        } else {
+          targetSlots.push('jumat_sesi_1');
+        }
+      } else {
+        targetSlots.push('pagi');
+      }
+
+      const piketNoteText = `[Guru Piket: ${newEntry.teacherName} · ${newEntry.incidentTime}] ${
+        newEntry.leaveType || resolvedSyncStatus
+      }: ${newEntry.leaveReason || newEntry.description}`;
+
+      setAttendanceSessions((prev) => {
+        const nextList = [...prev];
+
+        targetSlots.forEach((slot) => {
+          const walasScheduleId = getWalasDailyScheduleId(cleanClass, slot);
+          const existingIdx = nextList.findIndex(
+            (a) => a.scheduleId === walasScheduleId && a.date === cleanDate
+          );
+          const existing = existingIdx >= 0 ? nextList[existingIdx] : undefined;
+
+          const mergedRecords: Record<string, AttendanceStatus> = {
+            ...(existing?.records || {}),
+          };
+          classStudentsList.forEach((st) => {
+            if (!mergedRecords[st.id]) mergedRecords[st.id] = 'Hadir';
+          });
+          mergedRecords[newEntry.studentId!] = resolvedSyncStatus!;
+
+          const mergedWalasNotes: Record<string, string> = {
+            ...(existing?.walasNotes || existing?.studentNotes || {}),
+            [newEntry.studentId!]: piketNoteText,
+          };
+
+          const mergedAlpaMeta: Record<string, Period1AlpaMeta> = {
+            ...(existing?.period1AlpaByTeacher || {}),
+          };
+          // Clear any earlier Guru Mapel Alpa tag because student now has official Sakit/Izin from Piket
+          if (mergedAlpaMeta[newEntry.studentId!]) {
+            delete mergedAlpaMeta[newEntry.studentId!];
+          }
+
+          const slotTitle =
+            slot === 'jumat_sesi_2'
+              ? 'Absensi Harian Wali Kelas (Jumat Sesi 2 · 13.00-15.00)'
+              : slot === 'jumat_sesi_1'
+              ? 'Absensi Harian Wali Kelas (Jumat Sesi 1 · 06.00-10.00)'
+              : 'Absensi Harian Wali Kelas (06.00-12.00)';
+
+          const updatedWalas: AttendanceSession = existing
+            ? {
+                ...existing,
+                records: mergedRecords,
+                walasNotes: mergedWalasNotes,
+                studentNotes: mergedWalasNotes,
+                period1AlpaByTeacher:
+                  Object.keys(mergedAlpaMeta).length > 0 ? mergedAlpaMeta : undefined,
+                submittedAt: existing.submittedAt || nowIso,
+              }
+            : {
+                id: generateUniqueRecordId('WALAS_ATT'),
+                scheduleId: walasScheduleId,
+                date: cleanDate,
+                classId: cleanClass,
+                subjectCode: 'ABSEN_WALAS',
+                subjectName: slotTitle,
+                teacherCode: matchedClass?.homeroomTeacherId || 'WALAS',
+                teacherName:
+                  matchedClass?.homeroomTeacherName || `Wali Kelas ${cleanClass}`,
+                period: slot === 'jumat_sesi_2' ? 6 : 0,
+                topic: `${slotTitle} (Sinkron Otomatis Guru Piket)`,
+                submittedAt: nowIso,
+                records: mergedRecords,
+                notes: `Status ${resolvedSyncStatus} ${newEntry.studentName || 'siswa'} disinkronkan otomatis dari Guru Piket (${newEntry.teacherName}).`,
+                studentNotes: mergedWalasNotes,
+                walasNotes: mergedWalasNotes,
+                sessionKind: 'walas_daily',
+                walasSlot: slot,
+                period1AlpaByTeacher:
+                  Object.keys(mergedAlpaMeta).length > 0 ? mergedAlpaMeta : undefined,
+              };
+
+          if (existingIdx >= 0) {
+            nextList[existingIdx] = updatedWalas;
+          } else {
+            nextList.unshift(updatedWalas);
+          }
+
+          // Propagate updated Sakit/Izin to all already-submitted KBM sessions on this class, date & slot
+          for (let i = 0; i < nextList.length; i++) {
+            const ses = nextList[i];
+            if (
+              isKbmJournalSession(ses) &&
+              ses.classId.trim().toUpperCase() === cleanClass &&
+              ses.date.trim().slice(0, 10) === cleanDate
+            ) {
+              const sesSlot = getWalasSlotForLesson(dayName, ses.period || 1);
+              if (sesSlot !== slot) continue;
+
+              const updatedKbmRecords: Record<string, AttendanceStatus> = {
+                ...ses.records,
+                [newEntry.studentId!]: resolvedSyncStatus!,
+              };
+              const updatedKbmAlpaMeta = ses.period1AlpaByTeacher
+                ? { ...ses.period1AlpaByTeacher }
+                : undefined;
+              if (updatedKbmAlpaMeta && updatedKbmAlpaMeta[newEntry.studentId!]) {
+                delete updatedKbmAlpaMeta[newEntry.studentId!];
+              }
+              nextList[i] = {
+                ...ses,
+                records: updatedKbmRecords,
+                period1AlpaByTeacher:
+                  updatedKbmAlpaMeta && Object.keys(updatedKbmAlpaMeta).length > 0
+                    ? updatedKbmAlpaMeta
+                    : undefined,
+              };
+            }
+          }
+        });
+
+        return nextList;
+      });
+    }
 
     const categoryLabel =
       newEntry.category === 'izin_siswa'
@@ -2802,7 +2971,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       'Piket',
       `${newEntry.teacherName} mencatat ${categoryLabel}${
         newEntry.studentName ? ` - ${newEntry.studentName} (${newEntry.classId || '-'})` : ''
-      } pada ${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime}.`
+      }${resolvedSyncStatus ? ` [Absensi otomatis -> ${resolvedSyncStatus}]` : ''} pada ${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime}.`
     );
 
     // Send real-time notification to Wali Kelas (and Kepala Sekolah) whenever a student leave/incident is reported
@@ -2811,19 +2980,23 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addNotification({
         title:
           newEntry.category === 'izin_siswa'
-            ? `Laporan Piket (${newEntry.leaveType || 'Izin Keluar/Pulang'}): ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`
+            ? resolvedSyncStatus
+              ? `Piket → Absensi ${resolvedSyncStatus.toUpperCase()}: ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`
+              : `Laporan Piket (${newEntry.leaveType || 'Izin Keluar/Pulang'}): ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`
             : `Laporan Kejadian Piket: ${newEntry.studentName || 'Siswa'} (${newEntry.classId})`,
         message: `${newEntry.day}, ${newEntry.date} pukul ${newEntry.incidentTime} (Piket ${
           newEntry.picketPeriod.toLowerCase().startsWith('istirahat')
             ? newEntry.picketPeriod
             : `Jam Ke-${newEntry.picketPeriod}`
         }) · Guru Piket: ${newEntry.teacherName}. Alasan/Keterangan: ${newEntry.leaveReason || newEntry.description}.${
-          walasName ? ` Diteruskan ke Wali Kelas ${walasName}.` : ''
-        }`,
+          resolvedSyncStatus
+            ? ` Status kehadiran otomatis diubah menjadi ${resolvedSyncStatus.toUpperCase()} di Absensi Wali Kelas & seluruh Guru Mapel.`
+            : ''
+        }${walasName ? ` Diteruskan ke Wali Kelas ${walasName}.` : ''}`,
         type: newEntry.category === 'izin_siswa' ? 'warning' : 'info',
         targetRoles: ['wali_kelas', 'kepala_sekolah', 'admin_operator'],
         targetClassId: newEntry.classId,
-        actionLink: 'piket',
+        actionLink: resolvedSyncStatus ? 'wali_attendance' : 'piket',
       });
     }
 
