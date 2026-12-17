@@ -1,6 +1,7 @@
 import {
   CfPagesContext,
   SYSTEM_ADMIN_KEY,
+  buildSessionCookieHeader,
   ensureStoreTable,
   getSigningSecret,
   hashPasswordPBKDF2,
@@ -96,20 +97,24 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       secret
     );
 
-    return jsonResponse({
-      ok: true,
-      token,
-      account: {
-        id: 'ADMIN_CF_PRIMARY',
-        username: adminRecord.username,
-        email: adminRecord.email,
-        name: adminRecord.name,
-        role: 'admin_operator',
-        availableRoles: ['admin_operator'],
-        isActive: true,
-        authProvider: 'cloudflare',
+    return jsonResponse(
+      {
+        ok: true,
+        token,
+        account: {
+          id: 'ADMIN_CF_PRIMARY',
+          username: adminRecord.username,
+          email: adminRecord.email,
+          name: adminRecord.name,
+          role: 'admin_operator',
+          availableRoles: ['admin_operator'],
+          isActive: true,
+          authProvider: 'cloudflare',
+        },
       },
-    });
+      200,
+      { 'Set-Cookie': buildSessionCookieHeader(token, request) }
+    );
   } catch (err) {
     console.error('[CF D1] Admin setup error:', err);
     return jsonResponse({ ok: false, error: 'Gagal menyimpan akun Admin awal.' }, 500);

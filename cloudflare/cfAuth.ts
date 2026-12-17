@@ -73,13 +73,71 @@ export const ADMIN_ONLY_WRITE_KEYS = new Set<string>([
   'gate_picket_schedules',
 ]);
 
-export function jsonResponse(data: unknown, status = 200): Response {
+export const SESSION_COOKIE_NAME = 'simantap_session';
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 hari
+
+export function buildSessionCookieHeader(
+  token: string,
+  request: Request,
+  maxAgeSeconds = SESSION_TTL_SECONDS
+): string {
+  const isHttps = request.url.startsWith('https://');
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function clearSessionCookieHeader(request: Request): string {
+  const isHttps = request.url.startsWith('https://');
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function getCookieValue(request: Request, name: string): string | null {
+  const cookieHeader = request.headers.get('Cookie');
+  if (!cookieHeader) return null;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === name) {
+      const rawVal = pair.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(rawVal);
+      } catch {
+        return rawVal;
+      }
+    }
+  }
+  return null;
+}
+
+export function jsonResponse(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...(extraHeaders || {}),
     },
   });
 }
@@ -257,7 +315,7 @@ export async function getSigningSecret(env: CfPagesEnv): Promise<string> {
 export async function signSessionToken(
   payload: Omit<AuthTokenPayload, 'exp'>,
   secret: string,
-  ttlSeconds = 60 * 60 * 12
+  ttlSeconds = SESSION_TTL_SECONDS
 ): Promise<string> {
   const headerB64 = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body: AuthTokenPayload = {
@@ -318,8 +376,10 @@ export async function requireAuth(
   env: CfPagesEnv
 ): Promise<AuthTokenPayload | null> {
   const authHeader = request.headers.get('Authorization') || '';
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  let token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    token = (getCookieValue(request, SESSION_COOKIE_NAME) || '').trim();
+  }
   if (!token) return null;
   const secret = await getSigningSecret(env);
   return verifySessionToken(token, secret);

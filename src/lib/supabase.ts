@@ -45,6 +45,8 @@ export interface CloudflareBackendStatus {
   active: boolean;
   needsAdminSetup: boolean;
   adminConfiguredByEnv: boolean;
+  authenticated?: boolean;
+  account?: Record<string, unknown> | null;
 }
 
 declare const __RESOLVED_SUPABASE_URL__: string | undefined;
@@ -96,6 +98,7 @@ export const detectCloudflareBackend = async (): Promise<CloudflareBackendStatus
       const timeout = setTimeout(() => controller.abort(), 3500);
       const res = await fetch('/api/auth/status', {
         method: 'GET',
+        credentials: 'same-origin',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
@@ -112,6 +115,8 @@ export const detectCloudflareBackend = async (): Promise<CloudflareBackendStatus
         backend?: string;
         needsAdminSetup?: boolean;
         adminConfiguredByEnv?: boolean;
+        authenticated?: boolean;
+        account?: Record<string, unknown> | null;
       };
 
       if (data?.ok && data.backend === 'cloudflare_d1') {
@@ -120,6 +125,8 @@ export const detectCloudflareBackend = async (): Promise<CloudflareBackendStatus
           active: true,
           needsAdminSetup: Boolean(data.needsAdminSetup),
           adminConfiguredByEnv: Boolean(data.adminConfiguredByEnv),
+          authenticated: Boolean(data.authenticated),
+          account: data.account || null,
         };
       }
     } catch {
@@ -139,6 +146,7 @@ export const cloudflareLogin = async (
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ identifier, password }),
     });
@@ -163,6 +171,7 @@ export const cloudflareSetupAdmin = async (
   try {
     const res = await fetch('/api/auth/setup', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ email, password, name }),
     });
@@ -176,6 +185,19 @@ export const cloudflareSetupAdmin = async (
     return { ok: false, error: data?.error || 'Gagal membuat akun Admin awal.' };
   } catch {
     return { ok: false, error: 'Gagal menghubungi server Cloudflare saat setup Admin.' };
+  }
+};
+
+export const cloudflareLogout = async (): Promise<void> => {
+  setCloudAuthToken(null);
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+  } catch {
+    // Ignore network errors on logout
   }
 };
 
@@ -419,6 +441,7 @@ const cfFetchRows = async (
   if (keys && keys.length > 0) qs.set('keys', keys.join(','));
   const res = await fetch(`/api/store?${qs.toString()}`, {
     method: 'GET',
+    credentials: 'same-origin',
     headers: cfAuthHeaders(),
   });
   if (!res.ok) {
@@ -440,6 +463,7 @@ const cfFetchVersions = async (
   if (keys && keys.length > 0) qs.set('keys', keys.join(','));
   const res = await fetch(`/api/store?${qs.toString()}`, {
     method: 'GET',
+    credentials: 'same-origin',
     headers: cfAuthHeaders(),
   });
   if (!res.ok) {
@@ -466,6 +490,7 @@ const cfPutRow = async (body: {
 }): Promise<{ updated: boolean }> => {
   const res = await fetch('/api/store', {
     method: 'PUT',
+    credentials: 'same-origin',
     headers: {
       ...cfAuthHeaders(),
       'Content-Type': 'application/json',

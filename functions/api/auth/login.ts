@@ -1,6 +1,7 @@
 import {
   CfPagesContext,
   SYSTEM_ADMIN_KEY,
+  buildSessionCookieHeader,
   ensureStoreTable,
   getSigningSecret,
   jsonResponse,
@@ -86,20 +87,24 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
           secret
         );
 
-        return jsonResponse({
-          ok: true,
-          token,
-          account: {
-            id: 'ADMIN_CF_ENV',
-            username: envAdminUsername,
-            email: envAdminEmail.includes('@') ? envAdminEmail : undefined,
-            name: envAdminName,
-            role: 'admin_operator',
-            availableRoles: ['admin_operator'],
-            isActive: true,
-            authProvider: 'cloudflare',
+        return jsonResponse(
+          {
+            ok: true,
+            token,
+            account: {
+              id: 'ADMIN_CF_ENV',
+              username: envAdminUsername,
+              email: envAdminEmail.includes('@') ? envAdminEmail : undefined,
+              name: envAdminName,
+              role: 'admin_operator',
+              availableRoles: ['admin_operator'],
+              isActive: true,
+              authProvider: 'cloudflare',
+            },
           },
-        });
+          200,
+          { 'Set-Cookie': buildSessionCookieHeader(token, request) }
+        );
       }
     }
 
@@ -130,20 +135,24 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
               secret
             );
 
-            return jsonResponse({
-              ok: true,
-              token,
-              account: {
-                id: 'ADMIN_CF_PRIMARY',
-                username: adminUser,
-                email: adminEmail,
-                name: storedAdmin.name || 'Admin Operator Sekolah',
-                role: 'admin_operator',
-                availableRoles: ['admin_operator'],
-                isActive: true,
-                authProvider: 'cloudflare',
+            return jsonResponse(
+              {
+                ok: true,
+                token,
+                account: {
+                  id: 'ADMIN_CF_PRIMARY',
+                  username: adminUser,
+                  email: adminEmail,
+                  name: storedAdmin.name || 'Admin Operator Sekolah',
+                  role: 'admin_operator',
+                  availableRoles: ['admin_operator'],
+                  isActive: true,
+                  authProvider: 'cloudflare',
+                },
               },
-            });
+              200,
+              { 'Set-Cookie': buildSessionCookieHeader(token, request) }
+            );
           }
           return jsonResponse(
             { ok: false, error: 'Kata sandi Admin salah. Silakan periksa kembali.' },
@@ -226,19 +235,23 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
 
     // Strip credential fields before sending back to client
     const { passwordHash: _ph, password: _pw, ...safeUser } = matchedUser;
-    return jsonResponse({
-      ok: true,
-      token,
-      account: {
-        ...safeUser,
-        availableRoles:
-          Array.isArray(safeUser.availableRoles) && safeUser.availableRoles.length > 0
-            ? safeUser.availableRoles
-            : [safeUser.role],
-        isActive: true,
-        authProvider: 'cloudflare',
+    return jsonResponse(
+      {
+        ok: true,
+        token,
+        account: {
+          ...safeUser,
+          availableRoles:
+            Array.isArray(safeUser.availableRoles) && safeUser.availableRoles.length > 0
+              ? safeUser.availableRoles
+              : [safeUser.role],
+          isActive: true,
+          authProvider: 'cloudflare',
+        },
       },
-    });
+      200,
+      { 'Set-Cookie': buildSessionCookieHeader(token, request) }
+    );
   } catch (err) {
     console.error('[CF D1] Login error:', err);
     return jsonResponse({ ok: false, error: 'Gagal memproses login pada server Cloudflare.' }, 500);

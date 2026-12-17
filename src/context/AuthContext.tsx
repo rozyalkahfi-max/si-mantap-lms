@@ -9,6 +9,7 @@ import {
   detectCloudflareBackend,
   cloudflareLogin,
   cloudflareSetupAdmin,
+  cloudflareLogout,
   setCloudAuthToken,
   fetchSingleSchoolCollection,
   fetchSelectedSchoolCollections,
@@ -343,9 +344,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (cfStatus.active) {
           setIsCloudflareMode(true);
           setNeedsCloudflareAdminSetup(cfStatus.needsAdminSetup);
-          // Require fresh server-verified login when running on Cloudflare D1 (Bearer token is strictly in memory)
-          setCurrentUser(null);
-          writeTabSession(null);
+
+          if (cfStatus.authenticated && cfStatus.account) {
+            const rawAcc = cfStatus.account as unknown as UserAccount;
+            let restoredAcc: UserAccount = {
+              ...rawAcc,
+              authProvider: 'cloudflare',
+              availableRoles:
+                Array.isArray(rawAcc.availableRoles) && rawAcc.availableRoles.length > 0
+                  ? rawAcc.availableRoles
+                  : [rawAcc.role],
+            };
+
+            if (restoredAcc.role !== 'admin_operator') {
+              const teachers = SchoolStorage.getTeachers();
+              const matchedTeacher = teachers.find(
+                (t) =>
+                  t.username.toLowerCase() === restoredAcc.username.toLowerCase() ||
+                  (t.email &&
+                    restoredAcc.email &&
+                    t.email.toLowerCase() === restoredAcc.email.toLowerCase())
+              );
+              if (matchedTeacher) {
+                const { detectedRoles, detectedClassId, detectedTeacherCode, detectedSubject } =
+                  detectTeacherRoles(matchedTeacher);
+                const mergedRoles = Array.from(
+                  new Set<UserRole>([...detectedRoles, ...(restoredAcc.availableRoles || [])])
+                );
+                restoredAcc = {
+                  ...restoredAcc,
+                  name: matchedTeacher.name || restoredAcc.name,
+                  role: mergedRoles.includes(restoredAcc.role) ? restoredAcc.role : mergedRoles[0],
+                  availableRoles: mergedRoles,
+                  classId: detectedClassId || restoredAcc.classId,
+                  teacherCode: detectedTeacherCode || restoredAcc.teacherCode,
+                  subject: detectedSubject || restoredAcc.subject,
+                };
+              }
+            }
+
+            const safeAcc = stripSensitiveFields(restoredAcc);
+            const savedTab = readTabSession();
+            const restoredRole =
+              savedTab?.userId === safeAcc.id &&
+              savedTab.activeRole &&
+              safeAcc.availableRoles.includes(savedTab.activeRole)
+                ? savedTab.activeRole
+                : safeAcc.availableRoles[0] || safeAcc.role;
+
+            setCurrentUser(safeAcc);
+            setActiveRole(restoredRole);
+            setShowPortalSelector(false);
+          } else {
+            setCurrentUser(null);
+            writeTabSession(null);
+          }
+
           setIsAuthInitializing(false);
           return;
         }
@@ -418,10 +472,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!isAuthInitializing) {
         writeTabSession(null);
       }
-      return;
-    }
-    if (currentUser.authProvider === 'cloudflare') {
-      // Do not persist Cloudflare sessions in storage because Bearer token is strictly in memory
       return;
     }
     const safeUser = stripSensitiveFields(currentUser);
@@ -985,7 +1035,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     writeTabSession(null);
     setCloudAuthToken(null);
     clearLegacyLocalSupabaseSession();
-    if (!isCloudflareD1Active() && isSupabaseConfigured && supabase) {
+    if (isCloudflareD1Active()) {
+      await cloudflareLogout();
+    } else if (isSupabaseConfigured && supabase) {
       try {
         await supabase.auth.signOut();
       } catch (err) {
