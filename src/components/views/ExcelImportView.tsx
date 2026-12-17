@@ -141,6 +141,7 @@ export const ExcelImportView: React.FC = () => {
       setImportErrorMessage(`Gagal membaca file Excel: ${err.message || 'Format tidak valid'}`);
     } finally {
       setIsProcessing(false);
+      e.target.value = '';
     }
   };
 
@@ -694,7 +695,11 @@ export const ExcelImportView: React.FC = () => {
                       </td>
                       <td className="py-2 px-3">
                         {item.isValid ? (
-                          <span className="text-slate-400 italic">Siap diimpor</span>
+                          <span className="text-slate-400 italic">
+                            {activeTab === 'siswa' && item.data.isUpdate
+                              ? 'Memperbarui data siswa lama (ID & nilai tetap aman)'
+                              : 'Siap diimpor'}
+                          </span>
                         ) : (
                           <span className="text-rose-600 font-medium">
                             {item.errors.join('; ')}

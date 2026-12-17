@@ -9,6 +9,7 @@ export interface D1PreparedStatement {
 
 export interface D1Database {
   prepare(query: string): D1PreparedStatement;
+  batch<T = unknown>(statements: D1PreparedStatement[]): Promise<T[]>;
 }
 
 export interface CfPagesEnv {
@@ -146,16 +147,30 @@ let tableEnsured = false;
 
 export async function ensureStoreTable(db: D1Database): Promise<void> {
   if (tableEnsured) return;
-  await db
-    .prepare(
+  await db.batch([
+    db.prepare(
       `CREATE TABLE IF NOT EXISTS school_app_store (
         collection_key TEXT PRIMARY KEY,
         payload TEXT NOT NULL,
         updated_by TEXT,
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP
       )`
-    )
-    .run();
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS school_app_items (
+        collection_key TEXT NOT NULL,
+        item_key TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (collection_key, item_key)
+      )`
+    ),
+    db.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_school_app_items_col_sort
+       ON school_app_items (collection_key, sort_order)`
+    ),
+  ]);
   tableEnsured = true;
 }
 

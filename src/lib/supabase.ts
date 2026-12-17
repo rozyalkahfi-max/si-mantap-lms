@@ -4,6 +4,7 @@ import {
   applyDeltaToArray,
   combineDeltas,
   computeArrayDelta,
+  getRecordMergeKey,
   mergeSettingsPayload,
 } from '../utils/collectionMergeEngine';
 
@@ -73,11 +74,25 @@ export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 // ==================== CLOUDFLARE D1 RUNTIME STATE & IN-MEMORY BEARER TOKEN ====================
 let cloudflareActive = false;
 let cloudflareStatusPromise: Promise<CloudflareBackendStatus> | null = null;
-// Security: Bearer token lives strictly in JS memory (never localStorage/sessionStorage)
+// Security: Bearer token lives strictly in JS memory (never localStorage/sessionStorage).
+// On browser reload, authentication is restored via the HttpOnly `simantap_session` cookie
+// (`cloudflareSessionAuthenticated === true`), so cloud sync must remain active even when
+// `inMemoryCloudToken` is null.
 let inMemoryCloudToken: string | null = null;
+let cloudflareSessionAuthenticated = false;
 
 export const setCloudAuthToken = (token: string | null): void => {
   inMemoryCloudToken = token;
+  if (token) {
+    cloudflareSessionAuthenticated = true;
+  }
+};
+
+export const setCloudSessionAuthenticated = (authenticated: boolean): void => {
+  cloudflareSessionAuthenticated = authenticated;
+  if (!authenticated) {
+    inMemoryCloudToken = null;
+  }
 };
 
 export const getCloudAuthToken = (): string | null => inMemoryCloudToken;
@@ -121,6 +136,7 @@ export const detectCloudflareBackend = async (): Promise<CloudflareBackendStatus
 
       if (data?.ok && data.backend === 'cloudflare_d1') {
         cloudflareActive = true;
+        cloudflareSessionAuthenticated = Boolean(data.authenticated);
         return {
           active: true,
           needsAdminSetup: Boolean(data.needsAdminSetup),
@@ -133,6 +149,7 @@ export const detectCloudflareBackend = async (): Promise<CloudflareBackendStatus
       // Not deployed on Cloudflare Pages Functions (or local preview) -> keep Supabase/local fallback
     }
     cloudflareActive = false;
+    cloudflareSessionAuthenticated = false;
     return { active: false, needsAdminSetup: false, adminConfiguredByEnv: false };
   })();
 
@@ -189,7 +206,7 @@ export const cloudflareSetupAdmin = async (
 };
 
 export const cloudflareLogout = async (): Promise<void> => {
-  setCloudAuthToken(null);
+  setCloudSessionAuthenticated(false);
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
@@ -314,7 +331,14 @@ const lastLocalSnapshot = new Map<SchoolCollectionKey, unknown>();
 const pendingTimers = new Map<SchoolCollectionKey, ReturnType<typeof setTimeout>>();
 const pendingDeltas = new Map<SchoolCollectionKey, CollectionDelta>();
 const collectionWriteChain = new Map<SchoolCollectionKey, Promise<void>>();
+const inFlightWrites = new Set<SchoolCollectionKey>();
 const failedOutboxKeys = new Set<SchoolCollectionKey>();
+
+export const hasPendingCollectionSync = (key: SchoolCollectionKey): boolean =>
+  pendingDeltas.has(key) ||
+  pendingTimers.has(key) ||
+  inFlightWrites.has(key) ||
+  failedOutboxKeys.has(key);
 
 // In-flight read deduplication
 let inFlightAllFetch: Promise<Partial<Record<SchoolCollectionKey, unknown>> | null> | null = null;
@@ -402,13 +426,13 @@ const notifyListeners = (key: SchoolCollectionKey, payload: unknown): void => {
 };
 
 export const markCollectionSynced = (key: SchoolCollectionKey, payload: unknown): void => {
-  const json = safeStringify(payload);
-  if (json) {
-    lastSyncedJson.set(key, json);
-  }
   const cloned = safeClone(payload);
   lastCloudBaseline.set(key, cloned);
   if (!pendingDeltas.has(key)) {
+    const json = safeStringify(payload);
+    if (json) {
+      lastSyncedJson.set(key, json);
+    }
     lastLocalSnapshot.set(key, safeClone(cloned));
   }
 };
@@ -480,6 +504,23 @@ const cfFetchVersions = async (
   return data.versions || {};
 };
 
+const CF_SHARDED_COLLECTIONS = new Set<SchoolCollectionKey>([
+  'attendance_sessions',
+  'daily_scores',
+  'grades',
+  'violations',
+  'counseling',
+  'attitudes',
+  'picket_journals',
+  'students',
+  'schedules',
+  'notifications',
+  'activity_logs',
+]);
+
+// Safe items-per-request chunk size (320 items / 24 rows per SQL = ~14 SQL queries << 50 D1 Free limit)
+const CF_SHARD_CHUNK_SIZE = 320;
+
 const cfPutRow = async (body: {
   collection_key: SchoolCollectionKey;
   payload: unknown;
@@ -499,6 +540,31 @@ const cfPutRow = async (body: {
   });
   if (!res.ok) {
     const err = new Error(`Cloudflare D1 PUT failed (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  const data = (await res.json()) as { ok?: boolean; updated?: boolean };
+  return { updated: Boolean(data.updated) };
+};
+
+const cfPatchItems = async (body: {
+  collection_key: SchoolCollectionKey;
+  upserts: Array<{ item_key: string; item: unknown }>;
+  deletes: string[];
+  updated_by: string;
+  base_sort_order?: number;
+}): Promise<{ updated: boolean }> => {
+  const res = await fetch('/api/store', {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: {
+      ...cfAuthHeaders(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = new Error(`Cloudflare D1 PATCH failed (${res.status})`) as Error & { status?: number };
     err.status = res.status;
     throw err;
   }
@@ -783,9 +849,130 @@ const commitDeltaAtomically = async (
   delta: CollectionDelta
 ): Promise<void> => {
   if (!cloudflareActive && !supabase) return;
-  if (cloudflareActive && !inMemoryCloudToken) return;
+  if (cloudflareActive && !inMemoryCloudToken && !cloudflareSessionAuthenticated) return;
 
   const MAX_CAS_ATTEMPTS = 6;
+
+  // Path 0: Cloudflare D1 Sharded Multi-Row Storage (per-record rows in `school_app_items`)
+  // Eliminates D1's 2 MB single-row limit and concurrent teacher CAS collisions completely.
+  if (cloudflareActive && CF_SHARDED_COLLECTIONS.has(key)) {
+    // 0A: Explicit Admin Full-Replacement (Reset Data, Delete All, Restore Backup, Replace Import)
+    if (delta.replaceAll && Array.isArray(delta.fullPayload)) {
+      const items = delta.fullPayload;
+      const finalToken = createWriteToken(delta.updatedBy);
+
+      if (items.length <= CF_SHARD_CHUNK_SIZE) {
+        await withJitteredRetry(() =>
+          cfPutRow({
+            collection_key: key,
+            payload: items,
+            updated_by: finalToken,
+            replace_all: true,
+          })
+        );
+      } else {
+        // Clear & write initial slice, then stream remaining slices with deterministic sort order
+        const firstSlice = items.slice(0, CF_SHARD_CHUNK_SIZE);
+        await withJitteredRetry(() =>
+          cfPutRow({
+            collection_key: key,
+            payload: firstSlice,
+            updated_by: createWriteToken(delta.updatedBy),
+            replace_all: true,
+          })
+        );
+
+        for (let offset = CF_SHARD_CHUNK_SIZE; offset < items.length; offset += CF_SHARD_CHUNK_SIZE) {
+          const slice = items.slice(offset, offset + CF_SHARD_CHUNK_SIZE);
+          const isLast = offset + CF_SHARD_CHUNK_SIZE >= items.length;
+          const chunkToken = isLast ? finalToken : createWriteToken(delta.updatedBy);
+          await withJitteredRetry(() =>
+            cfPatchItems({
+              collection_key: key,
+              upserts: slice.map((item, idx) => ({
+                item_key: getRecordMergeKey(key, item) || `idx::${offset + idx}`,
+                item,
+              })),
+              deletes: [],
+              updated_by: chunkToken,
+              base_sort_order: offset,
+            })
+          );
+        }
+      }
+
+      persistCloudVersion(key, finalToken);
+      markCollectionSynced(key, items);
+      return;
+    }
+
+    // 0B: Incremental Per-Record Delta PATCH (sends ONLY changed/added/deleted records!)
+    if (!delta.replaceAll) {
+      const upsertEntries = Array.from(delta.upserts.entries()).map(([item_key, item]) => ({
+        item_key,
+        item,
+      }));
+      const deleteKeys = Array.from(delta.deletes.values());
+
+      if (upsertEntries.length === 0 && deleteKeys.length === 0) {
+        return;
+      }
+
+      const finalToken = createWriteToken(delta.updatedBy);
+
+      if (upsertEntries.length <= CF_SHARD_CHUNK_SIZE && deleteKeys.length <= CF_SHARD_CHUNK_SIZE) {
+        await withJitteredRetry(() =>
+          cfPatchItems({
+            collection_key: key,
+            upserts: upsertEntries,
+            deletes: deleteKeys,
+            updated_by: finalToken,
+          })
+        );
+      } else {
+        // Chunk large incremental batches (e.g., bulk religion update on 700+ students)
+        const totalDeleteChunks = Math.ceil(deleteKeys.length / CF_SHARD_CHUNK_SIZE);
+        const totalUpsertChunks = Math.ceil(upsertEntries.length / CF_SHARD_CHUNK_SIZE);
+
+        for (let i = 0; i < totalDeleteChunks; i++) {
+          const delSlice = deleteKeys.slice(i * CF_SHARD_CHUNK_SIZE, (i + 1) * CF_SHARD_CHUNK_SIZE);
+          const isLastOverall = totalUpsertChunks === 0 && i === totalDeleteChunks - 1;
+          await withJitteredRetry(() =>
+            cfPatchItems({
+              collection_key: key,
+              upserts: [],
+              deletes: delSlice,
+              updated_by: isLastOverall ? finalToken : createWriteToken(delta.updatedBy),
+            })
+          );
+        }
+
+        for (let i = 0; i < totalUpsertChunks; i++) {
+          const upSlice = upsertEntries.slice(i * CF_SHARD_CHUNK_SIZE, (i + 1) * CF_SHARD_CHUNK_SIZE);
+          const isLastOverall = i === totalUpsertChunks - 1;
+          await withJitteredRetry(() =>
+            cfPatchItems({
+              collection_key: key,
+              upserts: upSlice,
+              deletes: [],
+              updated_by: isLastOverall ? finalToken : createWriteToken(delta.updatedBy),
+            })
+          );
+        }
+      }
+
+      const prevBaseline = lastCloudBaseline.get(key);
+      const nextBaseline = Array.isArray(prevBaseline)
+        ? applyDeltaToArray(key, prevBaseline, delta)
+        : Array.isArray(delta.fullPayload)
+        ? delta.fullPayload
+        : [];
+
+      persistCloudVersion(key, finalToken);
+      markCollectionSynced(key, nextBaseline);
+      return;
+    }
+  }
 
   // Path 1: Explicit Admin Full-Replacement (Reset Data, Delete All, Restore Backup, Mode Replace)
   if (delta.replaceAll && delta.fullPayload !== undefined) {
@@ -1035,6 +1222,7 @@ const enqueueCollectionFlush = (key: SchoolCollectionKey): void => {
       pendingDeltas.delete(key);
 
       try {
+        inFlightWrites.add(key);
         await commitDeltaAtomically(key, delta);
         failedOutboxKeys.delete(key);
       } catch (err) {
@@ -1042,6 +1230,8 @@ const enqueueCollectionFlush = (key: SchoolCollectionKey): void => {
         const currentPending = pendingDeltas.get(key);
         pendingDeltas.set(key, combineDeltas(key, delta, currentPending || delta));
         failedOutboxKeys.add(key);
+      } finally {
+        inFlightWrites.delete(key);
       }
     });
 
@@ -1063,7 +1253,7 @@ export const scheduleCollectionSync = (
   immediateOrOptions: boolean | SyncScheduleOptions = false
 ): void => {
   if (!cloudflareActive && !supabase) return;
-  if (cloudflareActive && !inMemoryCloudToken) return;
+  if (cloudflareActive && !inMemoryCloudToken && !cloudflareSessionAuthenticated) return;
 
   const opts: SyncScheduleOptions =
     typeof immediateOrOptions === 'boolean'

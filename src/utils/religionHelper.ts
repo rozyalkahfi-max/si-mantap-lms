@@ -243,8 +243,10 @@ export function filterStudentsForSubjectClass(
     ? pool.filter((s) => s.classId.trim().toUpperCase() === cleanClassId)
     : [];
 
+  const isExactHomeroom = /^[789][A-Z]$/.test(cleanClassId);
+
   let scopedPool: Student[];
-  if (exactClassStudents.length > 0) {
+  if (exactClassStudents.length > 0 || isExactHomeroom) {
     scopedPool = exactClassStudents;
   } else {
     const groupedGrade = extractGradeFromGroupedClassId(cleanClassId);

@@ -11,6 +11,7 @@ import {
   cloudflareSetupAdmin,
   cloudflareLogout,
   setCloudAuthToken,
+  setCloudSessionAuthenticated,
   fetchSingleSchoolCollection,
   fetchSelectedSchoolCollections,
   markCollectionSynced,
@@ -392,10 +393,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 ? savedTab.activeRole
                 : safeAcc.availableRoles[0] || safeAcc.role;
 
+            setCloudSessionAuthenticated(true);
             setCurrentUser(safeAcc);
             setActiveRole(restoredRole);
             setShowPortalSelector(false);
           } else {
+            setCloudSessionAuthenticated(false);
             setCurrentUser(null);
             writeTabSession(null);
           }
@@ -480,7 +483,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       username: safeUser.username,
       activeRole,
       showPortalSelector,
-      authProvider: safeUser.authProvider === 'supabase' ? 'supabase' : 'local',
+      authProvider:
+        safeUser.authProvider === 'cloudflare'
+          ? 'cloudflare'
+          : safeUser.authProvider === 'supabase'
+          ? 'supabase'
+          : 'local',
       userSnapshot: safeUser,
     });
   }, [currentUser, activeRole, showPortalSelector, isAuthInitializing]);
@@ -1033,6 +1041,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
     }
     writeTabSession(null);
+    setCloudSessionAuthenticated(false);
     setCloudAuthToken(null);
     clearLegacyLocalSupabaseSession();
     if (isCloudflareD1Active()) {

@@ -35,6 +35,7 @@ import {
   fetchAllSchoolCollections,
   fetchSelectedSchoolCollections,
   hasNonEmptyCloudPayload,
+  hasPendingCollectionSync,
   markCollectionSynced,
   scheduleCollectionSync,
   subscribeToSchoolStore,
@@ -88,7 +89,7 @@ interface SchoolContextType {
   deleteStudentsByGrade: (grade: string) => number;
   deleteAllStudents: () => void;
   resetDefaultStudents: () => void;
-  updateStudentsReligionBatch: (ids: string[], religion: StudentReligion) => void;
+  updateStudentsReligionBatch: (ids: string[], religion: StudentReligion) => number;
   importStudentsBatch: (newStudents: Partial<Student>[]) => { added: number; updated: number; skipped: number };
 
   teachers: Teacher[];
@@ -705,6 +706,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (cancelled || !updates) return;
 
       watchedKeys.forEach((k) => {
+        if (hasPendingCollectionSync(k)) return;
         if (k in updates && Array.isArray(updates[k])) {
           markCollectionSynced(k, updates[k]);
           applyRemoteCollection(k, updates[k]);
@@ -730,7 +732,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const updates = await fetchSelectedSchoolCollections(['notifications'], {
             cachedKeys: buildWarmCacheMap(['notifications']),
           });
-          if (!cancelled && updates && 'notifications' in updates && Array.isArray(updates.notifications)) {
+          if (
+            !cancelled &&
+            !hasPendingCollectionSync('notifications') &&
+            updates &&
+            'notifications' in updates &&
+            Array.isArray(updates.notifications)
+          ) {
             markCollectionSynced('notifications', updates.notifications);
             applyRemoteCollection('notifications', updates.notifications);
           }
@@ -870,12 +878,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const fresh = SchoolStorage.getFreshDefaultStudents();
     setStudents(fresh);
     SchoolStorage.saveStudents(fresh);
+    scheduleCollectionSync('students', fresh, syncActor, { immediate: true, replaceAll: true });
     logAction('Reset Siswa Default', 'Master', `Memulihkan kembali 708 data siswa awal sistem.`);
   };
 
-  const updateStudentsReligionBatch = (ids: string[], religion: StudentReligion) => {
+  const updateStudentsReligionBatch = (ids: string[], religion: StudentReligion): number => {
     const idSet = new Set(ids);
-    if (idSet.size === 0) return;
+    if (idSet.size === 0) return 0;
     setStudents((prev) =>
       prev.map((s) => (idSet.has(s.id) ? { ...s, religion } : s))
     );
@@ -884,6 +893,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       'Master',
       `Mengatur agama menjadi ${religion} untuk ${idSet.size} siswa terpilih.`
     );
+    return idSet.size;
   };
 
   const importStudentsBatch = (newStudents: Partial<Student>[]) => {
@@ -1163,6 +1173,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const fresh = SchoolStorage.getFreshDefaultTeachers();
     setTeachers(fresh);
     SchoolStorage.saveTeachers(fresh);
+    scheduleCollectionSync('teachers', fresh, syncActor, { immediate: true, replaceAll: true });
     logAction('Reset Guru Default', 'Master', `Memulihkan kembali ${fresh.length} data guru standar.`);
   };
 

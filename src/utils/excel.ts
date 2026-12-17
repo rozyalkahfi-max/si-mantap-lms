@@ -487,8 +487,9 @@ export function validateStudentsImport(
     if (!effectiveId) errors.push('ID atau NIS siswa wajib diisi');
     if (!nis && !matchedExisting?.nis) errors.push('NIS wajib diisi');
     if (!name && !matchedExisting?.name) errors.push('Nama siswa wajib diisi');
+    const upperAvailableClasses = availableClasses.map((c) => c.trim().toUpperCase());
     if (!classId && !matchedExisting?.classId) errors.push('Kelas wajib diisi');
-    else if (classId && availableClasses.length > 0 && !availableClasses.includes(classId)) {
+    else if (classId && upperAvailableClasses.length > 0 && !upperAvailableClasses.includes(classId)) {
       errors.push(`Kelas '${classId}' belum terdaftar di master kelas (Tersedia: ${availableClasses.join(', ')})`);
     }
 

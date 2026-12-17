@@ -6,6 +6,13 @@ import {
   jsonResponse,
   requireAuth,
 } from '../../cloudflare/cfAuth';
+import {
+  SHARDED_COLLECTION_KEYS,
+  isShardedMarker,
+  patchShardedCollection,
+  readShardedCollectionJsonArray,
+  replaceShardedCollection,
+} from '../../cloudflare/cfStoreSharding';
 
 const sanitizeUsersForNonAdmin = (payload: unknown): unknown => {
   if (!Array.isArray(payload)) return payload;
@@ -75,26 +82,64 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
       .all<{ collection_key: string; payload: string; updated_by: string | null }>();
 
     const isAdmin = authUser?.role === 'admin_operator';
-    const rows = results.map((row) => {
-      let parsedPayload: unknown = null;
-      try {
-        parsedPayload = JSON.parse(row.payload);
-      } catch {
-        parsedPayload = null;
+    const serializedRows: string[] = [];
+
+    for (const row of results) {
+      const key = row.collection_key;
+      const updatedByJson = JSON.stringify(row.updated_by || null);
+
+      // Sharded multi-row collections: stitch raw JSON rows with zero parse/stringify CPU overhead
+      if (SHARDED_COLLECTION_KEYS.has(key) && isShardedMarker(row.payload)) {
+        const rawArrayJson = await readShardedCollectionJsonArray(env.DB, key);
+        serializedRows.push(
+          `{"collection_key":${JSON.stringify(key)},"payload":${rawArrayJson},"updated_by":${updatedByJson}}`
+        );
+        continue;
       }
 
-      if (row.collection_key === 'users' && !isAdmin) {
-        parsedPayload = sanitizeUsersForNonAdmin(parsedPayload);
+      if (key === 'users' && !isAdmin) {
+        let parsedPayload: unknown = null;
+        try {
+          parsedPayload = JSON.parse(row.payload);
+        } catch {
+          parsedPayload = null;
+        }
+        const safeUsers = sanitizeUsersForNonAdmin(parsedPayload);
+        serializedRows.push(
+          `{"collection_key":${JSON.stringify(key)},"payload":${JSON.stringify(safeUsers)},"updated_by":${updatedByJson}}`
+        );
+        continue;
       }
 
-      return {
-        collection_key: row.collection_key,
-        payload: parsedPayload,
-        updated_by: row.updated_by || null,
-      };
+      // Non-sharded or legacy (pre-migration) row
+      const trimmed = (row.payload || '').trim();
+      let safePayloadJson = 'null';
+      if (trimmed) {
+        try {
+          // Validate JSON only if small or non-sharded; for legacy large arrays check outer brackets first
+          if ((trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+            safePayloadJson = trimmed;
+          } else {
+            safePayloadJson = JSON.stringify(JSON.parse(trimmed));
+          }
+        } catch {
+          safePayloadJson = 'null';
+        }
+      }
+
+      serializedRows.push(
+        `{"collection_key":${JSON.stringify(key)},"payload":${safePayloadJson},"updated_by":${updatedByJson}}`
+      );
+    }
+
+    return new Response(`{"ok":true,"rows":[${serializedRows.join(',')}]}`, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
     });
-
-    return jsonResponse({ ok: true, rows });
   } catch (err) {
     console.error('[CF D1] Store GET error:', err);
     return jsonResponse({ ok: false, error: 'Gagal membaca data dari Cloudflare D1.' }, 500);
@@ -149,10 +194,30 @@ export const onRequestPut = async (context: CfPagesContext): Promise<Response> =
       return jsonResponse({ ok: false, error: 'Payload tidak boleh kosong.' }, 400);
     }
 
-    const payloadJson = JSON.stringify(body.payload);
     const updatedBy = String(body.updated_by || authUser.username || 'system').slice(0, 120);
 
-    // Path A: Upsert / Replace-All / First Insert
+    // Sharded multi-row storage path for high-growth array collections
+    if (SHARDED_COLLECTION_KEYS.has(collectionKey) && Array.isArray(body.payload)) {
+      if (!body.replace_all && !body.upsert && body.expected_updated_by !== undefined) {
+        const currentMeta = await env.DB.prepare(
+          'SELECT updated_by FROM school_app_store WHERE collection_key = ?'
+        )
+          .bind(collectionKey)
+          .first<{ updated_by: string | null }>();
+        const currentVer = currentMeta?.updated_by ?? null;
+        const expectedVer = body.expected_updated_by ?? null;
+        if (currentVer !== expectedVer) {
+          return jsonResponse({ ok: true, updated: false, updated_by: currentVer });
+        }
+      }
+
+      await replaceShardedCollection(env.DB, collectionKey, body.payload, updatedBy);
+      return jsonResponse({ ok: true, updated: true, updated_by: updatedBy, sharded: true });
+    }
+
+    const payloadJson = JSON.stringify(body.payload);
+
+    // Non-sharded collections (settings, users, teachers, classes, subjects, etc.)
     if (body.replace_all || body.upsert || body.expected_updated_by === undefined) {
       await env.DB.prepare(
         `INSERT INTO school_app_store (collection_key, payload, updated_by, updated_at)
@@ -168,7 +233,7 @@ export const onRequestPut = async (context: CfPagesContext): Promise<Response> =
       return jsonResponse({ ok: true, updated: true, updated_by: updatedBy });
     }
 
-    // Path B: Atomic Optimistic CAS (Compare-And-Swap) Update
+    // Atomic Optimistic CAS (Compare-And-Swap) Update for non-sharded rows
     let res: { success: boolean; meta: { changes: number } };
     if (body.expected_updated_by === null) {
       res = await env.DB.prepare(
@@ -196,5 +261,87 @@ export const onRequestPut = async (context: CfPagesContext): Promise<Response> =
   } catch (err) {
     console.error('[CF D1] Store PUT error:', err);
     return jsonResponse({ ok: false, error: 'Gagal menyimpan data ke Cloudflare D1.' }, 500);
+  }
+};
+
+/**
+ * Incremental Delta Endpoint (PATCH /api/store):
+ * Writes ONLY changed/added/deleted records directly to `school_app_items` (per-record rows),
+ * completely eliminating the 2 MB single-row limit and concurrent teacher CAS conflicts.
+ */
+export const onRequestPatch = async (context: CfPagesContext): Promise<Response> => {
+  const { request, env } = context;
+  if (!env.DB) {
+    return jsonResponse({ ok: false, error: 'Binding database D1 (DB) belum terhubung.' }, 503);
+  }
+
+  try {
+    const authUser = await requireAuth(request, env);
+    if (!authUser) {
+      return jsonResponse(
+        { ok: false, error: 'Akses ditolak. Silakan login kembali.' },
+        401
+      );
+    }
+
+    await ensureStoreTable(env.DB);
+
+    const body = (await request.json().catch(() => null)) as
+      | {
+          collection_key?: string;
+          upserts?: Array<{ item_key?: string; item: unknown }>;
+          deletes?: string[];
+          updated_by?: string;
+          base_sort_order?: number;
+        }
+      | null;
+
+    const collectionKey = String(body?.collection_key || '').trim();
+    if (!ALLOWED_COLLECTION_KEYS.has(collectionKey) || !SHARDED_COLLECTION_KEYS.has(collectionKey)) {
+      return jsonResponse({ ok: false, error: 'Collection key tidak mendukung PATCH delta.' }, 400);
+    }
+
+    const isAdmin = authUser.role === 'admin_operator';
+    if (ADMIN_ONLY_WRITE_KEYS.has(collectionKey) && !isAdmin) {
+      return jsonResponse(
+        { ok: false, error: 'Hanya Admin Operator yang diizinkan mengubah koleksi ini.' },
+        403
+      );
+    }
+
+    const upserts = Array.isArray(body?.upserts) ? body!.upserts : [];
+    const deletes = Array.isArray(body?.deletes)
+      ? body!.deletes.map((k) => String(k || '').trim()).filter(Boolean)
+      : [];
+
+    if (upserts.length === 0 && deletes.length === 0) {
+      return jsonResponse({ ok: true, updated: false, sharded: true, upserted: 0, deleted: 0 });
+    }
+
+    const updatedBy = String(body?.updated_by || authUser.username || 'system').slice(0, 120);
+
+    await patchShardedCollection({
+      db: env.DB,
+      collectionKey,
+      upserts,
+      deletes,
+      updatedBy,
+      baseSortOrder:
+        typeof body?.base_sort_order === 'number' && Number.isFinite(body.base_sort_order)
+          ? body.base_sort_order
+          : undefined,
+    });
+
+    return jsonResponse({
+      ok: true,
+      updated: true,
+      updated_by: updatedBy,
+      sharded: true,
+      upserted: upserts.length,
+      deleted: deletes.length,
+    });
+  } catch (err) {
+    console.error('[CF D1] Store PATCH error:', err);
+    return jsonResponse({ ok: false, error: 'Gagal menyimpan pembaruan delta ke Cloudflare D1.' }, 500);
   }
 };
