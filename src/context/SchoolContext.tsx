@@ -30,10 +30,8 @@ import { SchoolStorage, CLASS_IDS, isTeacherBK, sanitizeScheduleItem, FullBackup
 import { useAuth } from './AuthContext';
 import {
   isSupabaseConfigured,
-  isRealtimeConnected,
   fetchAllSchoolCollections,
   fetchSelectedSchoolCollections,
-  fetchSingleSchoolCollection,
   hasNonEmptyCloudPayload,
   markCollectionSynced,
   scheduleCollectionSync,
@@ -414,8 +412,23 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  // STAGE 1 (Pre-Login): Lightweight fetch of ONLY `settings` + `users` (shared deduplicated HTTP call with AuthContext).
-  // Prevents 51 browsers on the login screen from downloading all 19 tables or opening WebSockets prematurely!
+  const buildWarmCacheMap = (
+    keys: SchoolCollectionKey[]
+  ): Partial<Record<SchoolCollectionKey, boolean>> => {
+    const map: Partial<Record<SchoolCollectionKey, boolean>> = {};
+    if (typeof window === 'undefined') return map;
+    keys.forEach((k) => {
+      try {
+        map[k] = window.localStorage.getItem(`SIMANTAP_LMS_${k}`) !== null;
+      } catch {
+        map[k] = false;
+      }
+    });
+    return map;
+  };
+
+  // STAGE 1 (Pre-Login): Ultra-lightweight version-checked fetch of ONLY `settings` + `users`.
+  // When unchanged, downloads ~200 bytes of metadata and 0 bytes of payload!
   useEffect(() => {
     if (!isSupabaseConfigured) {
       cloudReadyRef.current = true;
@@ -425,9 +438,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     let cancelled = false;
     (async () => {
-      const boot = await fetchSelectedSchoolCollections(['settings', 'users']);
+      const boot = await fetchSelectedSchoolCollections(['settings', 'users'], {
+        cachedKeys: buildWarmCacheMap(['settings', 'users']),
+      });
       if (cancelled || !boot) return;
-      if (hasNonEmptyCloudPayload('settings', boot.settings)) {
+      if ('settings' in boot && hasNonEmptyCloudPayload('settings', boot.settings)) {
         markCollectionSynced('settings', boot.settings);
         applyRemoteCollection('settings', boot.settings);
       }
@@ -438,7 +453,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [currentUser?.id]);
 
-  // STAGE 2 (Post-Login): Hydrate all school collections with anti-thundering-herd jitter & attach single shared Realtime channel
+  // STAGE 2 (Post-Login): Version-checked delta hydration + filtered low-egress Realtime channel
   useEffect(() => {
     if (!isSupabaseConfigured) {
       cloudReadyRef.current = true;
@@ -447,9 +462,32 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!currentUser) return;
 
     let cancelled = false;
+    let linkedSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const allKeys: (keyof typeof initialLocalSnapshotRef.current)[] = [
+      'settings',
+      'students',
+      'teachers',
+      'classes',
+      'subjects',
+      'schedules',
+      'attendance_sessions',
+      'grades',
+      'daily_scores',
+      'violations',
+      'violation_rules',
+      'counseling',
+      'bk_assignments',
+      'attitudes',
+      'notifications',
+      'picket_schedules',
+      'picket_journals',
+      'gate_picket_schedules',
+      'activity_logs',
+    ];
 
     const hydrateAll = async () => {
-      // Spread 51 simultaneous logins cleanly across ~0.1–0.9s while rendering cached local data immediately in 0ms
+      // Spread simultaneous logins cleanly while rendering cached local data immediately in 0ms
       const hasWarmCache = initialLocalSnapshotRef.current.students.length > 0;
       const staggerMs = hasWarmCache
         ? 120 + Math.floor(Math.random() * 780)
@@ -457,37 +495,24 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await new Promise((resolve) => setTimeout(resolve, staggerMs));
       if (cancelled) return;
 
-      const cloudCollections = await fetchAllSchoolCollections();
+      // Checks lightweight `updated_by` tokens first (~1.2 KB), then downloads ONLY collections that actually changed!
+      const cloudCollections = await fetchAllSchoolCollections({
+        cachedKeys: buildWarmCacheMap(allKeys),
+      });
       if (cancelled) return;
 
+      const localSnap = initialLocalSnapshotRef.current;
+
       if (cloudCollections) {
-        const localSnap = initialLocalSnapshotRef.current;
-        const keys: (keyof typeof localSnap)[] = [
-          'settings',
-          'students',
-          'teachers',
-          'classes',
-          'subjects',
-          'schedules',
-          'attendance_sessions',
-          'grades',
-          'daily_scores',
-          'violations',
-          'violation_rules',
-          'counseling',
-          'bk_assignments',
-          'attitudes',
-          'notifications',
-          'picket_schedules',
-          'picket_journals',
-          'gate_picket_schedules',
-          'activity_logs',
-        ];
-
-        keys.forEach((key) => {
-          const cloudVal = cloudCollections[key];
+        allKeys.forEach((key) => {
           const localVal = localSnap[key];
+          if (!(key in cloudCollections)) {
+            // Unchanged in cloud -> keep warm local cache with 0 bytes downloaded
+            markCollectionSynced(key, localVal);
+            return;
+          }
 
+          const cloudVal = cloudCollections[key];
           if (key === 'settings') {
             if (hasNonEmptyCloudPayload('settings', cloudVal)) {
               markCollectionSynced('settings', cloudVal);
@@ -509,13 +534,39 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     void hydrateAll();
 
+    // Filtered Realtime listens strictly to lightweight `notifications` (no broadcast storms of huge JSON rows!).
+    // When a remote notification arrives (e.g., Piket Sakit/Izin or BK alert), gently check linked collections for updates.
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key === 'users') return;
       applyRemoteCollection(key, payload);
+
+      if (key === 'notifications') {
+        if (linkedSyncTimer) clearTimeout(linkedSyncTimer);
+        linkedSyncTimer = setTimeout(async () => {
+          if (cancelled) return;
+          const linkedKeys: SchoolCollectionKey[] = [
+            'attendance_sessions',
+            'violations',
+            'picket_journals',
+            'counseling',
+          ];
+          const updates = await fetchSelectedSchoolCollections(linkedKeys, {
+            cachedKeys: buildWarmCacheMap(linkedKeys),
+          });
+          if (cancelled || !updates) return;
+          linkedKeys.forEach((lk) => {
+            if (lk in updates && Array.isArray(updates[lk])) {
+              markCollectionSynced(lk, updates[lk]);
+              applyRemoteCollection(lk, updates[lk]);
+            }
+          });
+        }, 1200);
+      }
     });
 
     return () => {
       cancelled = true;
+      if (linkedSyncTimer) clearTimeout(linkedSyncTimer);
       unsubscribe();
     };
   }, [currentUser?.id]);
@@ -600,8 +651,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (cloudReadyRef.current) scheduleCollectionSync('activity_logs', activityLogs, syncActor);
   }, [activityLogs]);
 
-  // Register lightweight Service Worker for Chrome mobile notifications & smart adaptive fallback polling
-  // When Realtime WebSocket is connected, only poll gently every ~90-120s instead of hammering Supabase every 15s!
+  // Register Service Worker for Chrome notifications & run ultra-low-egress version-checked background sync
+  // Checks only ~1 KB metadata (`updated_by`) and downloads payloads strictly when another user actually changed data!
   useEffect(() => {
     if (!currentUser) return;
     void registerNotificationServiceWorker();
@@ -610,32 +661,76 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastCheckAt = Date.now();
+
+    const isSupervisorRole = activeRole === 'kepala_sekolah' || activeRole === 'admin_operator';
+    const watchedKeys: SchoolCollectionKey[] = isSupervisorRole
+      ? [
+          'attendance_sessions',
+          'picket_journals',
+          'violations',
+          'counseling',
+          'grades',
+          'daily_scores',
+          'attitudes',
+          'notifications',
+          'activity_logs',
+        ]
+      : [
+          'attendance_sessions',
+          'picket_journals',
+          'violations',
+          'counseling',
+          'grades',
+          'daily_scores',
+          'attitudes',
+          'notifications',
+        ];
+
+    const runDeltaCheck = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      lastCheckAt = Date.now();
+
+      const updates = await fetchSelectedSchoolCollections(watchedKeys, {
+        cachedKeys: buildWarmCacheMap(watchedKeys),
+      });
+      if (cancelled || !updates) return;
+
+      watchedKeys.forEach((k) => {
+        if (k in updates && Array.isArray(updates[k])) {
+          markCollectionSynced(k, updates[k]);
+          applyRemoteCollection(k, updates[k]);
+        }
+      });
+    };
 
     const scheduleNext = () => {
       if (cancelled) return;
-      const connected = isRealtimeConnected();
-      const baseMs = connected ? 95000 : 32000;
+      // Supervisors refresh metadata every ~75-95s; teachers/walas/BK every ~180-210s (plus instant check on tab return)
+      const baseMs = isSupervisorRole ? 75000 : 180000;
       const jitterMs = Math.floor(Math.random() * 25000);
       timer = setTimeout(async () => {
-        if (cancelled) return;
-        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-          const remoteNotifs = await fetchSingleSchoolCollection('notifications');
-          if (!cancelled && Array.isArray(remoteNotifs)) {
-            markCollectionSynced('notifications', remoteNotifs);
-            setNotifications(remoteNotifs as SystemNotification[]);
-          }
-        }
+        await runDeltaCheck();
         scheduleNext();
       }, baseMs + jitterMs);
     };
 
+    const handleVisibilityReturn = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastCheckAt > 25000) {
+        void runDeltaCheck();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityReturn);
     scheduleNext();
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityReturn);
       if (timer) clearTimeout(timer);
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, activeRole]);
 
   // Self-healing check: purge any non-BK teachers from bkAssignments (Admin only to avoid 51-user mount write storms)
   useEffect(() => {
@@ -689,7 +784,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       category,
       details,
     };
-    setActivityLogs((prev) => [newLog, ...prev.slice(0, 99)]);
+    setActivityLogs((prev) => [newLog, ...prev.slice(0, 59)]);
   };
 
   const updateSettings = (newSettings: Partial<SchoolSettings>) => {
@@ -2530,7 +2625,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       read: false,
     };
     setNotifications((prev) => {
-      const next = [created, ...prev].slice(0, 150);
+      const next = [created, ...prev].slice(0, 60);
       SchoolStorage.saveNotifications(next);
       if (cloudReadyRef.current) {
         // Immediate atomic push to Supabase so teacher Chrome mobile gets warning within ~1 second

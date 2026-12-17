@@ -404,7 +404,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [currentUser, activeRole, showPortalSelector, isAuthInitializing]);
 
-  // Hydrate school user accounts from Supabase with shared lightweight batch fetch (no WebSocket opened before login!)
+  // Hydrate school user accounts from Supabase with version-checked lightweight batch fetch (0 payload bytes when unchanged!)
   useEffect(() => {
     if (!isSupabaseConfigured) {
       cloudUsersReadyRef.current = true;
@@ -413,8 +413,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let cancelled = false;
     (async () => {
-      // Shares the exact same in-flight HTTP call with SchoolContext's login-screen settings fetch!
-      const bootData = await fetchSelectedSchoolCollections(['settings', 'users']);
+      const hasWarmSettings =
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('SIMANTAP_LMS_settings') !== null;
+      const hasWarmUsers =
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('SIMANTAP_LMS_users') !== null &&
+        initialUsersRef.current.length > 0;
+
+      // Shares the exact same deduplicated HTTP call with SchoolContext's login-screen settings check!
+      const bootData = await fetchSelectedSchoolCollections(['settings', 'users'], {
+        cachedKeys: {
+          settings: hasWarmSettings,
+          users: hasWarmUsers,
+        },
+      });
       if (cancelled) return;
 
       const cloudUsers = bootData?.users;
@@ -589,7 +602,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     if (isSupabaseConfigured && !localCandidate) {
-      const fetched = await fetchSingleSchoolCollection('users');
+      const fetched = await fetchSingleSchoolCollection('users', { forceRefresh: true });
       if (Array.isArray(fetched) && fetched.length > 0) {
         const dedupedFetched = deduplicateUsers(fetched as UserAccount[]);
         latestUsers = dedupedFetched;

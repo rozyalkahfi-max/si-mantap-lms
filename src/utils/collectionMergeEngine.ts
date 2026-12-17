@@ -210,8 +210,8 @@ export function combineDeltas(
  * Collections that prepend newest items at the front and have a bounded max length.
  */
 const PREPEND_CAPPED_COLLECTIONS: Partial<Record<SchoolCollectionKey, number>> = {
-  notifications: 150,
-  activity_logs: 100,
+  notifications: 60,
+  activity_logs: 60,
 };
 
 const PREPEND_COLLECTIONS = new Set<SchoolCollectionKey>([

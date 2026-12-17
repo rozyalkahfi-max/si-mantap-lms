@@ -111,8 +111,8 @@ export const SchoolSettingsView: React.FC = () => {
     try {
       const isPdfLogo = field === 'logoKabupatenUrl' || field === 'logoPdfSchoolUrl';
       const compressed = await compressImageFile(file, {
-        maxWidth: isPdfLogo ? 420 : 360,
-        maxHeight: isPdfLogo ? 420 : 360,
+        maxWidth: isPdfLogo ? 280 : 220,
+        maxHeight: isPdfLogo ? 280 : 220,
         mimeType: 'image/png',
       });
       const updated = { ...formData, [field]: compressed };
@@ -205,9 +205,9 @@ export const SchoolSettingsView: React.FC = () => {
       const compressedList: string[] = [];
       for (const file of selectedFiles) {
         const dataUrl = await compressImageFile(file, {
-          maxWidth: 1440,
-          maxHeight: 900,
-          quality: 0.78,
+          maxWidth: 1080,
+          maxHeight: 680,
+          quality: 0.68,
           mimeType: 'image/jpeg',
         });
         compressedList.push(dataUrl);
