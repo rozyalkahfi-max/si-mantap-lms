@@ -29,7 +29,8 @@ import {
 import { SchoolStorage, CLASS_IDS, isTeacherBK, sanitizeScheduleItem, FullBackupPayload } from '../utils/storage';
 import { useAuth } from './AuthContext';
 import {
-  isSupabaseConfigured,
+  isCloudBackendConfigured,
+  isCloudflareD1Active,
   fetchAllSchoolCollections,
   fetchSelectedSchoolCollections,
   hasNonEmptyCloudPayload,
@@ -230,7 +231,7 @@ interface SchoolContextType {
 const SchoolContext = createContext<SchoolContextType | undefined>(undefined);
 
 export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, activeRole, createUser, allUsers, updateUser, replaceAllUsers } = useAuth();
+  const { currentUser, activeRole, isAuthInitializing, createUser, allUsers, updateUser, replaceAllUsers } = useAuth();
 
   const [settings, setSettings] = useState<SchoolSettings>(() => SchoolStorage.getSettings());
   const [students, setStudents] = useState<Student[]>(() => SchoolStorage.getStudents());
@@ -427,10 +428,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return map;
   };
 
-  // STAGE 1 (Pre-Login): Ultra-lightweight version-checked fetch of ONLY `settings` + `users`.
-  // When unchanged, downloads ~200 bytes of metadata and 0 bytes of payload!
+  // STAGE 1 (Pre-Login): Ultra-lightweight version-checked fetch of public branding (`settings`)
+  // On Cloudflare D1: fetches ONLY `settings` (auth happens securely on server).
+  // On Supabase fallback: shares deduplicated `['settings', 'users']` check.
   useEffect(() => {
-    if (!isSupabaseConfigured) {
+    if (isAuthInitializing) return;
+    if (!isCloudBackendConfigured()) {
       cloudReadyRef.current = true;
       return;
     }
@@ -438,8 +441,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     let cancelled = false;
     (async () => {
-      const boot = await fetchSelectedSchoolCollections(['settings', 'users'], {
-        cachedKeys: buildWarmCacheMap(['settings', 'users']),
+      const preLoginKeys: SchoolCollectionKey[] = isCloudflareD1Active()
+        ? ['settings']
+        : ['settings', 'users'];
+      const boot = await fetchSelectedSchoolCollections(preLoginKeys, {
+        cachedKeys: buildWarmCacheMap(preLoginKeys),
       });
       if (cancelled || !boot) return;
       if ('settings' in boot && hasNonEmptyCloudPayload('settings', boot.settings)) {
@@ -451,11 +457,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, isAuthInitializing]);
 
   // STAGE 2 (Post-Login): Version-checked delta hydration + filtered low-egress Realtime channel
   useEffect(() => {
-    if (!isSupabaseConfigured) {
+    if (isAuthInitializing) return;
+    if (!isCloudBackendConfigured()) {
       cloudReadyRef.current = true;
       return;
     }
@@ -507,7 +514,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         allKeys.forEach((key) => {
           const localVal = localSnap[key];
           if (!(key in cloudCollections)) {
-            // Unchanged in cloud -> keep warm local cache with 0 bytes downloaded
             markCollectionSynced(key, localVal);
             return;
           }
@@ -534,8 +540,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     void hydrateAll();
 
-    // Filtered Realtime listens strictly to lightweight `notifications` (no broadcast storms of huge JSON rows!).
-    // When a remote notification arrives (e.g., Piket Sakit/Izin or BK alert), gently check linked collections for updates.
+    // Filtered Realtime listens strictly to lightweight `notifications` (Supabase fallback).
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key === 'users') return;
       applyRemoteCollection(key, payload);
@@ -569,7 +574,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (linkedSyncTimer) clearTimeout(linkedSyncTimer);
       unsubscribe();
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, isAuthInitializing]);
 
   const syncActor = currentUser?.username || 'system';
 
@@ -652,15 +657,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [activityLogs]);
 
   // Register Service Worker for Chrome notifications & run ultra-low-egress version-checked background sync
-  // Checks only ~1 KB metadata (`updated_by`) and downloads payloads strictly when another user actually changed data!
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || isAuthInitializing) return;
     void registerNotificationServiceWorker();
 
-    if (!isSupabaseConfigured) return;
+    if (!isCloudBackendConfigured()) return;
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let notifTimer: ReturnType<typeof setTimeout> | null = null;
     let lastCheckAt = Date.now();
 
     const isSupervisorRole = activeRole === 'kepala_sekolah' || activeRole === 'admin_operator';
@@ -707,30 +712,48 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const scheduleNext = () => {
       if (cancelled) return;
-      // Supervisors refresh metadata every ~75-95s; teachers/walas/BK every ~180-210s (plus instant check on tab return)
-      const baseMs = isSupervisorRole ? 75000 : 180000;
-      const jitterMs = Math.floor(Math.random() * 25000);
+      const baseMs = isSupervisorRole ? 60000 : isCloudflareD1Active() ? 120000 : 180000;
+      const jitterMs = Math.floor(Math.random() * 20000);
       timer = setTimeout(async () => {
         await runDeltaCheck();
         scheduleNext();
       }, baseMs + jitterMs);
     };
 
+    // On Cloudflare D1 (no WebSocket), gently check lightweight `notifications` version (~150 bytes) every ~30s
+    const scheduleNotifVersionCheck = () => {
+      if (cancelled || !isCloudflareD1Active()) return;
+      notifTimer = setTimeout(async () => {
+        if (!cancelled && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+          const updates = await fetchSelectedSchoolCollections(['notifications'], {
+            cachedKeys: buildWarmCacheMap(['notifications']),
+          });
+          if (!cancelled && updates && 'notifications' in updates && Array.isArray(updates.notifications)) {
+            markCollectionSynced('notifications', updates.notifications);
+            applyRemoteCollection('notifications', updates.notifications);
+          }
+        }
+        scheduleNotifVersionCheck();
+      }, 30000 + Math.floor(Math.random() * 8000));
+    };
+
     const handleVisibilityReturn = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastCheckAt > 25000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastCheckAt > 20000) {
         void runDeltaCheck();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityReturn);
     scheduleNext();
+    scheduleNotifVersionCheck();
 
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', handleVisibilityReturn);
       if (timer) clearTimeout(timer);
+      if (notifTimer) clearTimeout(notifTimer);
     };
-  }, [currentUser?.id, activeRole]);
+  }, [currentUser?.id, activeRole, isAuthInitializing]);
 
   // Self-healing check: purge any non-BK teachers from bkAssignments (Admin only to avoid 51-user mount write storms)
   useEffect(() => {

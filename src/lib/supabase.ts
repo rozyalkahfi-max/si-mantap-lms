@@ -41,6 +41,12 @@ export interface FetchCacheOptions {
   forceRefresh?: boolean;
 }
 
+export interface CloudflareBackendStatus {
+  active: boolean;
+  needsAdminSetup: boolean;
+  adminConfiguredByEnv: boolean;
+}
+
 declare const __RESOLVED_SUPABASE_URL__: string | undefined;
 declare const __RESOLVED_SUPABASE_ANON_KEY__: string | undefined;
 
@@ -62,6 +68,126 @@ const SUPABASE_ANON_KEY = cleanEnv(
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
+// ==================== CLOUDFLARE D1 RUNTIME STATE & IN-MEMORY BEARER TOKEN ====================
+let cloudflareActive = false;
+let cloudflareStatusPromise: Promise<CloudflareBackendStatus> | null = null;
+// Security: Bearer token lives strictly in JS memory (never localStorage/sessionStorage)
+let inMemoryCloudToken: string | null = null;
+
+export const setCloudAuthToken = (token: string | null): void => {
+  inMemoryCloudToken = token;
+};
+
+export const getCloudAuthToken = (): string | null => inMemoryCloudToken;
+
+export const isCloudflareD1Active = (): boolean => cloudflareActive;
+
+export const isCloudBackendConfigured = (): boolean => cloudflareActive || isSupabaseConfigured;
+
+export const detectCloudflareBackend = async (): Promise<CloudflareBackendStatus> => {
+  if (cloudflareStatusPromise) return cloudflareStatusPromise;
+
+  cloudflareStatusPromise = (async () => {
+    if (typeof window === 'undefined') {
+      return { active: false, needsAdminSetup: false, adminConfiguredByEnv: false };
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch('/api/auth/status', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        cloudflareActive = false;
+        return { active: false, needsAdminSetup: false, adminConfiguredByEnv: false };
+      }
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        backend?: string;
+        needsAdminSetup?: boolean;
+        adminConfiguredByEnv?: boolean;
+      };
+
+      if (data?.ok && data.backend === 'cloudflare_d1') {
+        cloudflareActive = true;
+        return {
+          active: true,
+          needsAdminSetup: Boolean(data.needsAdminSetup),
+          adminConfiguredByEnv: Boolean(data.adminConfiguredByEnv),
+        };
+      }
+    } catch {
+      // Not deployed on Cloudflare Pages Functions (or local preview) -> keep Supabase/local fallback
+    }
+    cloudflareActive = false;
+    return { active: false, needsAdminSetup: false, adminConfiguredByEnv: false };
+  })();
+
+  return cloudflareStatusPromise;
+};
+
+export const cloudflareLogin = async (
+  identifier: string,
+  password: string
+): Promise<{ ok: boolean; token?: string; account?: Record<string, unknown>; error?: string }> => {
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ identifier, password }),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | { ok?: boolean; token?: string; account?: Record<string, unknown>; error?: string }
+      | null;
+    if (res.ok && data?.ok && data.token && data.account) {
+      setCloudAuthToken(data.token);
+      return { ok: true, token: data.token, account: data.account };
+    }
+    return { ok: false, error: data?.error || 'Email/username atau kata sandi salah.' };
+  } catch {
+    return { ok: false, error: 'Gagal menghubungi server Cloudflare. Periksa koneksi internet Anda.' };
+  }
+};
+
+export const cloudflareSetupAdmin = async (
+  email: string,
+  password: string,
+  name: string
+): Promise<{ ok: boolean; token?: string; account?: Record<string, unknown>; error?: string }> => {
+  try {
+    const res = await fetch('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, password, name }),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | { ok?: boolean; token?: string; account?: Record<string, unknown>; error?: string }
+      | null;
+    if (res.ok && data?.ok && data.token && data.account) {
+      setCloudAuthToken(data.token);
+      return { ok: true, token: data.token, account: data.account };
+    }
+    return { ok: false, error: data?.error || 'Gagal membuat akun Admin awal.' };
+  } catch {
+    return { ok: false, error: 'Gagal menghubungi server Cloudflare saat setup Admin.' };
+  }
+};
+
+const cfAuthHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (inMemoryCloudToken) {
+    headers['Authorization'] = `Bearer ${inMemoryCloudToken}`;
+  }
+  return headers;
+};
+
+// ==================== LEGACY SUPABASE CLIENT (FALLBACK WHEN NOT ON CLOUDFLARE) ====================
 export const clearLegacyLocalSupabaseSession = (): void => {
   if (typeof window === 'undefined') return;
   try {
@@ -77,7 +203,6 @@ export const clearLegacyLocalSupabaseSession = (): void => {
   } catch {}
 };
 
-// Clear any legacy persistent localStorage Supabase token from earlier builds immediately
 clearLegacyLocalSupabaseSession();
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
@@ -107,7 +232,6 @@ export const hashAccountPassword = async (plainPassword: string): Promise<string
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  // Deterministic fallback if SubtleCrypto is unavailable in non-secure context
   let hash = 2166136261;
   for (let i = 0; i < input.length; i++) {
     hash ^= input.charCodeAt(i);
@@ -118,7 +242,7 @@ export const hashAccountPassword = async (plainPassword: string): Promise<string
 
 const CLIENT_INSTANCE_ID = `cli_${Math.random().toString(36).slice(2, 10)}`;
 
-// Persistent cloud version fingerprints (`updated_by` tokens) per collection to avoid re-downloading unchanged JSON payloads
+// Persistent cloud version fingerprints (`updated_by` tokens) per collection
 const readStoredCloudVersions = (): Partial<Record<SchoolCollectionKey, string>> => {
   if (typeof window === 'undefined') return {};
   try {
@@ -170,13 +294,13 @@ const pendingDeltas = new Map<SchoolCollectionKey, CollectionDelta>();
 const collectionWriteChain = new Map<SchoolCollectionKey, Promise<void>>();
 const failedOutboxKeys = new Set<SchoolCollectionKey>();
 
-// In-flight read deduplication to prevent thundering-herd duplicate requests
+// In-flight read deduplication
 let inFlightAllFetch: Promise<Partial<Record<SchoolCollectionKey, unknown>> | null> | null = null;
 const inFlightSingleFetches = new Map<SchoolCollectionKey, Promise<unknown | undefined>>();
 const inFlightBatchFetches = new Map<string, Promise<Partial<Record<SchoolCollectionKey, unknown>> | null>>();
 let inFlightVersionFetch: Promise<Partial<Record<SchoolCollectionKey, string | null>> | null> | null = null;
 
-// Single shared multiplexed Realtime channel per browser tab (filtered strictly to `notifications` to prevent egress amplification!)
+// Single shared multiplexed Realtime channel (Supabase fallback only)
 type RemoteUpdateListener = (key: SchoolCollectionKey, payload: unknown) => void;
 const remoteListeners = new Set<RemoteUpdateListener>();
 let sharedRealtimeChannel: RealtimeChannel | null = null;
@@ -250,7 +374,7 @@ const notifyListeners = (key: SchoolCollectionKey, payload: unknown): void => {
     try {
       listener(key, payload);
     } catch (err) {
-      console.error(`[Supabase] Listener error on "${key}":`, err);
+      console.error(`[CloudSync] Listener error on "${key}":`, err);
     }
   });
 };
@@ -287,17 +411,90 @@ export const hasNonEmptyCloudPayload = (
   return Array.isArray(payload) && payload.length > 0;
 };
 
+// ==================== INTERNAL CLOUD TRANSPORT ABSTRACTION (CF D1 OR SUPABASE) ====================
+const cfFetchRows = async (
+  keys?: SchoolCollectionKey[]
+): Promise<{ collection_key: string; payload: unknown; updated_by: string | null }[]> => {
+  const qs = new URLSearchParams({ mode: 'data' });
+  if (keys && keys.length > 0) qs.set('keys', keys.join(','));
+  const res = await fetch(`/api/store?${qs.toString()}`, {
+    method: 'GET',
+    headers: cfAuthHeaders(),
+  });
+  if (!res.ok) {
+    const err = new Error(`Cloudflare D1 GET failed (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  const data = (await res.json()) as {
+    ok?: boolean;
+    rows?: { collection_key: string; payload: unknown; updated_by: string | null }[];
+  };
+  return Array.isArray(data.rows) ? data.rows : [];
+};
+
+const cfFetchVersions = async (
+  keys?: SchoolCollectionKey[]
+): Promise<Partial<Record<SchoolCollectionKey, string | null>>> => {
+  const qs = new URLSearchParams({ mode: 'versions' });
+  if (keys && keys.length > 0) qs.set('keys', keys.join(','));
+  const res = await fetch(`/api/store?${qs.toString()}`, {
+    method: 'GET',
+    headers: cfAuthHeaders(),
+  });
+  if (!res.ok) {
+    const err = new Error(`Cloudflare D1 versions failed (${res.status})`) as Error & {
+      status?: number;
+    };
+    err.status = res.status;
+    throw err;
+  }
+  const data = (await res.json()) as {
+    ok?: boolean;
+    versions?: Partial<Record<SchoolCollectionKey, string | null>>;
+  };
+  return data.versions || {};
+};
+
+const cfPutRow = async (body: {
+  collection_key: SchoolCollectionKey;
+  payload: unknown;
+  updated_by: string;
+  expected_updated_by?: string | null;
+  replace_all?: boolean;
+  upsert?: boolean;
+}): Promise<{ updated: boolean }> => {
+  const res = await fetch('/api/store', {
+    method: 'PUT',
+    headers: {
+      ...cfAuthHeaders(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = new Error(`Cloudflare D1 PUT failed (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  const data = (await res.json()) as { ok?: boolean; updated?: boolean };
+  return { updated: Boolean(data.updated) };
+};
+
 /**
  * Ultra-lightweight metadata-only query (~1 KB total, ZERO JSON payload egress!)
- * Used to detect which collections actually changed in Supabase before downloading any payload.
  */
 export const fetchCollectionVersions = async (
   keys?: SchoolCollectionKey[]
 ): Promise<Partial<Record<SchoolCollectionKey, string | null>> | null> => {
-  if (!supabase) return null;
+  if (!cloudflareActive && !supabase) return null;
 
   const runQuery = async () => {
     try {
+      if (cloudflareActive) {
+        return await withJitteredRetry(() => cfFetchVersions(keys));
+      }
+
       const data = await withJitteredRetry(async () => {
         let query = supabase!.from(TABLE_NAME).select('collection_key, updated_by');
         if (keys && keys.length > 0) {
@@ -316,7 +513,7 @@ export const fetchCollectionVersions = async (
       }
       return versions;
     } catch (err) {
-      console.error('[Supabase] Gagal memeriksa versi koleksi:', err);
+      console.error('[CloudSync] Gagal memeriksa versi koleksi:', err);
       return null;
     }
   };
@@ -333,15 +530,13 @@ export const fetchCollectionVersions = async (
 };
 
 /**
- * Smart version-checked batch fetch:
- * 1. Checks lightweight `collection_key, updated_by` metadata first (~200 bytes).
- * 2. Downloads full `payload` ONLY for keys whose version changed or that lack warm local cache!
+ * Smart version-checked batch fetch: downloads ONLY collections that changed since last sync.
  */
 export const fetchSelectedSchoolCollections = async (
   keys: SchoolCollectionKey[],
   options?: FetchCacheOptions
 ): Promise<Partial<Record<SchoolCollectionKey, unknown>> | null> => {
-  if (!supabase || keys.length === 0) return null;
+  if ((!cloudflareActive && !supabase) || keys.length === 0) return null;
 
   const sortedKey = `${[...keys].sort().join(',')}::${options?.forceRefresh ? 'force' : 'smart'}`;
   const existing = inFlightBatchFetches.get(sortedKey);
@@ -359,11 +554,9 @@ export const fetchSelectedSchoolCollections = async (
           const hasLocal = Boolean(options.cachedKeys?.[k]);
           const localVer = lastCloudVersion.get(k);
           const remoteVer = versions[k];
-          // Skip downloading if we have warm local data and remote version matches exactly
           if (hasLocal && localVer && remoteVer && localVer === remoteVer) {
             return false;
           }
-          // Also skip if row doesn't exist in cloud at all yet
           if (!(k in versions)) {
             return false;
           }
@@ -375,26 +568,30 @@ export const fetchSelectedSchoolCollections = async (
         }
       }
 
-      const data = await withJitteredRetry(async () => {
-        const res = await supabase!
-          .from(TABLE_NAME)
-          .select('collection_key, payload, updated_by')
-          .in('collection_key', keysToFetch);
-        if (res.error) throw res.error;
-        return res.data;
-      });
+      const rows = cloudflareActive
+        ? await withJitteredRetry(() => cfFetchRows(keysToFetch))
+        : await withJitteredRetry(async () => {
+            const res = await supabase!
+              .from(TABLE_NAME)
+              .select('collection_key, payload, updated_by')
+              .in('collection_key', keysToFetch);
+            if (res.error) throw res.error;
+            return (res.data || []) as {
+              collection_key: string;
+              payload: unknown;
+              updated_by: string | null;
+            }[];
+          });
 
       const result: Partial<Record<SchoolCollectionKey, unknown>> = {};
-      if (Array.isArray(data)) {
-        data.forEach((row: { collection_key: string; payload: unknown; updated_by?: string | null }) => {
-          const k = row.collection_key as SchoolCollectionKey;
-          result[k] = row.payload;
-          persistCloudVersion(k, row.updated_by);
-        });
-      }
+      rows.forEach((row) => {
+        const k = row.collection_key as SchoolCollectionKey;
+        result[k] = row.payload;
+        persistCloudVersion(k, row.updated_by);
+      });
       return result;
     } catch (err) {
-      console.error('[Supabase] Gagal memuat koleksi terpilih:', err);
+      console.error('[CloudSync] Gagal memuat koleksi terpilih:', err);
       return null;
     } finally {
       inFlightBatchFetches.delete(sortedKey);
@@ -406,14 +603,12 @@ export const fetchSelectedSchoolCollections = async (
 };
 
 /**
- * Smart version-checked full hydration:
- * Checks `collection_key, updated_by` (~1.2 KB) first, then downloads ONLY the collections
- * that actually changed since this browser's last sync! Cuts repeat login/reload egress by ~90-99%.
+ * Smart version-checked full hydration.
  */
 export const fetchAllSchoolCollections = async (
   options?: FetchCacheOptions
 ): Promise<Partial<Record<SchoolCollectionKey, unknown>> | null> => {
-  if (!supabase) return null;
+  if (!cloudflareActive && !supabase) return null;
   if (inFlightAllFetch) return inFlightAllFetch;
 
   inFlightAllFetch = (async () => {
@@ -437,46 +632,53 @@ export const fetchAllSchoolCollections = async (
           return {};
         }
 
-        const data = await withJitteredRetry(async () => {
-          const res = await supabase!
-            .from(TABLE_NAME)
-            .select('collection_key, payload, updated_by')
-            .in('collection_key', changedKeys);
-          if (res.error) throw res.error;
-          return res.data;
-        });
+        const rows = cloudflareActive
+          ? await withJitteredRetry(() => cfFetchRows(changedKeys))
+          : await withJitteredRetry(async () => {
+              const res = await supabase!
+                .from(TABLE_NAME)
+                .select('collection_key, payload, updated_by')
+                .in('collection_key', changedKeys);
+              if (res.error) throw res.error;
+              return (res.data || []) as {
+                collection_key: string;
+                payload: unknown;
+                updated_by: string | null;
+              }[];
+            });
 
         const result: Partial<Record<SchoolCollectionKey, unknown>> = {};
-        if (Array.isArray(data)) {
-          data.forEach((row: { collection_key: string; payload: unknown; updated_by?: string | null }) => {
-            const k = row.collection_key as SchoolCollectionKey;
-            result[k] = row.payload;
-            persistCloudVersion(k, row.updated_by);
-          });
-        }
-        return result;
-      }
-
-      // Full cold-boot fetch (first time on a brand-new browser)
-      const data = await withJitteredRetry(async () => {
-        const res = await supabase!
-          .from(TABLE_NAME)
-          .select('collection_key, payload, updated_by');
-        if (res.error) throw res.error;
-        return res.data;
-      });
-
-      const result: Partial<Record<SchoolCollectionKey, unknown>> = {};
-      if (Array.isArray(data)) {
-        data.forEach((row: { collection_key: string; payload: unknown; updated_by?: string | null }) => {
+        rows.forEach((row) => {
           const k = row.collection_key as SchoolCollectionKey;
           result[k] = row.payload;
           persistCloudVersion(k, row.updated_by);
         });
+        return result;
       }
+
+      const rows = cloudflareActive
+        ? await withJitteredRetry(() => cfFetchRows())
+        : await withJitteredRetry(async () => {
+            const res = await supabase!
+              .from(TABLE_NAME)
+              .select('collection_key, payload, updated_by');
+            if (res.error) throw res.error;
+            return (res.data || []) as {
+              collection_key: string;
+              payload: unknown;
+              updated_by: string | null;
+            }[];
+          });
+
+      const result: Partial<Record<SchoolCollectionKey, unknown>> = {};
+      rows.forEach((row) => {
+        const k = row.collection_key as SchoolCollectionKey;
+        result[k] = row.payload;
+        persistCloudVersion(k, row.updated_by);
+      });
       return result;
     } catch (err) {
-      console.error('[Supabase] Kesalahan koneksi saat memuat data:', err);
+      console.error('[CloudSync] Kesalahan koneksi saat memuat data:', err);
       return null;
     } finally {
       inFlightAllFetch = null;
@@ -490,7 +692,7 @@ export const fetchSingleSchoolCollection = async (
   key: SchoolCollectionKey,
   options?: { hasLocalCache?: boolean; forceRefresh?: boolean }
 ): Promise<unknown | undefined> => {
-  if (!supabase) return undefined;
+  if (!cloudflareActive && !supabase) return undefined;
   const existing = inFlightSingleFetches.get(key);
   if (existing) return existing;
 
@@ -504,6 +706,13 @@ export const fetchSingleSchoolCollection = async (
             return undefined;
           }
         }
+      }
+
+      if (cloudflareActive) {
+        const rows = await withJitteredRetry(() => cfFetchRows([key]));
+        const match = rows[0];
+        if (match?.updated_by) persistCloudVersion(key, match.updated_by);
+        return match?.payload;
       }
 
       const data = await withJitteredRetry(async () => {
@@ -521,7 +730,7 @@ export const fetchSingleSchoolCollection = async (
       }
       return data?.payload;
     } catch (err) {
-      console.error(`[Supabase] Kesalahan koneksi pada "${key}":`, err);
+      console.error(`[CloudSync] Kesalahan koneksi pada "${key}":`, err);
       return undefined;
     } finally {
       inFlightSingleFetches.delete(key);
@@ -542,15 +751,14 @@ const isOwnWriteToken = (updatedBy?: string | null): boolean =>
 
 /**
  * Atomic collision-free Write with ZERO-READ Optimistic Fast-Path + 3-Way Merge CAS Fallback.
- * - Fast path (95%+ of saves): updates conditionally WHERE `updated_by = knownVersion` -> downloads 0 BYTES of payload!
- * - Conflict fallback: if another teacher updated the exact same collection in the meantime,
- *   automatically downloads latest row, 3-way merges BOTH teachers' data, and commits cleanly with ZERO data loss!
+ * Works identically on both Cloudflare D1 (/api/store) and Supabase.
  */
 const commitDeltaAtomically = async (
   key: SchoolCollectionKey,
   delta: CollectionDelta
 ): Promise<void> => {
-  if (!supabase) return;
+  if (!cloudflareActive && !supabase) return;
+  if (cloudflareActive && !inMemoryCloudToken) return;
 
   const MAX_CAS_ATTEMPTS = 6;
 
@@ -558,22 +766,31 @@ const commitDeltaAtomically = async (
   if (delta.replaceAll && delta.fullPayload !== undefined) {
     const token = createWriteToken(delta.updatedBy);
     await withJitteredRetry(async () => {
-      const { error } = await supabase!.from(TABLE_NAME).upsert(
-        {
+      if (cloudflareActive) {
+        await cfPutRow({
           collection_key: key,
           payload: delta.fullPayload,
           updated_by: token,
-        },
-        { onConflict: 'collection_key' }
-      );
-      if (error) throw error;
+          replace_all: true,
+        });
+      } else {
+        const { error } = await supabase!.from(TABLE_NAME).upsert(
+          {
+            collection_key: key,
+            payload: delta.fullPayload,
+            updated_by: token,
+          },
+          { onConflict: 'collection_key' }
+        );
+        if (error) throw error;
+      }
     });
     persistCloudVersion(key, token);
     markCollectionSynced(key, delta.fullPayload);
     return;
   }
 
-  // Path 1.5: ZERO-READ Optimistic CAS Fast Path (saves 100% of read egress on non-conflicting writes!)
+  // Path 1.5: ZERO-READ Optimistic CAS Fast Path
   const knownVersion = lastCloudVersion.get(key);
   const knownBaseline = lastCloudBaseline.get(key);
   if (knownVersion && knownBaseline !== undefined) {
@@ -585,30 +802,46 @@ const commitDeltaAtomically = async (
     const fastToken = createWriteToken(delta.updatedBy);
 
     try {
-      const { data: fastUpdated, error: fastErr } = await supabase
-        .from(TABLE_NAME)
-        .update({
+      let didUpdate = false;
+      if (cloudflareActive) {
+        const res = await cfPutRow({
+          collection_key: key,
           payload: optimisticPayload,
           updated_by: fastToken,
-        })
-        .eq('collection_key', key)
-        .eq('updated_by', knownVersion)
-        .select('collection_key');
+          expected_updated_by: knownVersion,
+        });
+        didUpdate = res.updated;
+      } else {
+        const { data: fastUpdated, error: fastErr } = await supabase!
+          .from(TABLE_NAME)
+          .update({
+            payload: optimisticPayload,
+            updated_by: fastToken,
+          })
+          .eq('collection_key', key)
+          .eq('updated_by', knownVersion)
+          .select('collection_key');
+        didUpdate = !fastErr && Array.isArray(fastUpdated) && fastUpdated.length > 0;
+      }
 
-      if (!fastErr && Array.isArray(fastUpdated) && fastUpdated.length > 0) {
+      if (didUpdate) {
         persistCloudVersion(key, fastToken);
         finalizeCommittedPayload(key, optimisticPayload);
         return;
       }
     } catch {
-      // Fall through safely to full Read-Merge-Write CAS loop below
+      // Fall through safely to full Read-Merge-Write CAS loop
     }
   }
 
-  // Path 2: Concurrent-Safe 3-Way Merge + Compare-And-Swap Loop (triggered only on cold write or real collision)
+  // Path 2: Concurrent-Safe 3-Way Merge + Compare-And-Swap Loop
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
-    // 2a. Read latest authoritative row + version token from Supabase
     const remoteRow = await withJitteredRetry(async () => {
+      if (cloudflareActive) {
+        const rows = await cfFetchRows([key]);
+        const r = rows[0];
+        return r ? { payload: r.payload, updated_by: r.updated_by } : null;
+      }
       const res = await supabase!
         .from(TABLE_NAME)
         .select('payload, updated_by')
@@ -618,7 +851,6 @@ const commitDeltaAtomically = async (
       return res.data as { payload: unknown; updated_by: string | null } | null;
     });
 
-    // 2b. Compute merged payload preserving ALL concurrent uploads from other users
     let mergedPayload: unknown;
     if (key === 'settings') {
       mergedPayload = mergeSettingsPayload(
@@ -633,96 +865,120 @@ const commitDeltaAtomically = async (
 
     const writeToken = createWriteToken(delta.updatedBy);
 
-    // 2c. If row doesn't exist yet in cloud, insert cleanly via upsert
     if (!remoteRow) {
-      const { error } = await supabase.from(TABLE_NAME).upsert(
-        {
-          collection_key: key,
-          payload: mergedPayload,
-          updated_by: writeToken,
-        },
-        { onConflict: 'collection_key' }
-      );
-      if (error) {
-        if (isRetryableError(error) && attempt < MAX_CAS_ATTEMPTS - 1) {
+      try {
+        if (cloudflareActive) {
+          await cfPutRow({
+            collection_key: key,
+            payload: mergedPayload,
+            updated_by: writeToken,
+            upsert: true,
+          });
+        } else {
+          const { error } = await supabase!.from(TABLE_NAME).upsert(
+            {
+              collection_key: key,
+              payload: mergedPayload,
+              updated_by: writeToken,
+            },
+            { onConflict: 'collection_key' }
+          );
+          if (error) throw error;
+        }
+        persistCloudVersion(key, writeToken);
+        finalizeCommittedPayload(key, mergedPayload);
+        return;
+      } catch (err) {
+        if (isRetryableError(err) && attempt < MAX_CAS_ATTEMPTS - 1) {
           await sleep(160 * Math.pow(1.6, attempt) + Math.floor(Math.random() * 220));
           continue;
         }
-        throw error;
+        throw err;
+      }
+    }
+
+    try {
+      let didUpdate = false;
+      if (cloudflareActive) {
+        const res = await cfPutRow({
+          collection_key: key,
+          payload: mergedPayload,
+          updated_by: writeToken,
+          expected_updated_by: remoteRow.updated_by ?? null,
+        });
+        didUpdate = res.updated;
+      } else {
+        let updateQuery = supabase!
+          .from(TABLE_NAME)
+          .update({
+            payload: mergedPayload,
+            updated_by: writeToken,
+          })
+          .eq('collection_key', key);
+
+        if (remoteRow.updated_by === null || remoteRow.updated_by === undefined) {
+          updateQuery = updateQuery.is('updated_by', null);
+        } else {
+          updateQuery = updateQuery.eq('updated_by', remoteRow.updated_by);
+        }
+
+        const { data: updatedRows, error: updateErr } = await updateQuery.select('collection_key');
+        if (updateErr) throw updateErr;
+        didUpdate = Array.isArray(updatedRows) && updatedRows.length > 0;
       }
 
-      persistCloudVersion(key, writeToken);
-      finalizeCommittedPayload(key, mergedPayload);
-      return;
-    }
-
-    // 2d. Optimistic lock (CAS): update ONLY if `updated_by` hasn't changed since our read!
-    let updateQuery = supabase
-      .from(TABLE_NAME)
-      .update({
-        payload: mergedPayload,
-        updated_by: writeToken,
-      })
-      .eq('collection_key', key);
-
-    if (remoteRow.updated_by === null || remoteRow.updated_by === undefined) {
-      updateQuery = updateQuery.is('updated_by', null);
-    } else {
-      updateQuery = updateQuery.eq('updated_by', remoteRow.updated_by);
-    }
-
-    const { data: updatedRows, error: updateErr } = await updateQuery.select('collection_key');
-
-    if (updateErr) {
-      if (isRetryableError(updateErr) && attempt < MAX_CAS_ATTEMPTS - 1) {
+      if (didUpdate) {
+        persistCloudVersion(key, writeToken);
+        finalizeCommittedPayload(key, mergedPayload);
+        return;
+      }
+    } catch (err) {
+      if (isRetryableError(err) && attempt < MAX_CAS_ATTEMPTS - 1) {
         await sleep(180 * Math.pow(1.7, attempt) + Math.floor(Math.random() * 250));
         continue;
       }
-      throw updateErr;
+      throw err;
     }
 
-    // If 1 row updated -> atomic CAS succeeded with ZERO collision!
-    if (Array.isArray(updatedRows) && updatedRows.length > 0) {
-      persistCloudVersion(key, writeToken);
-      finalizeCommittedPayload(key, mergedPayload);
-      return;
-    }
-
-    // 0 rows updated -> another teacher committed in the exact same millisecond!
     const conflictDelay = 120 * (attempt + 1) + Math.floor(Math.random() * 280);
     await sleep(conflictDelay);
   }
 
-  // Final safety pass after exhausting CAS retries (still re-reads latest cloud row so nothing is lost)
-  const latestRow = await supabase
-    .from(TABLE_NAME)
-    .select('payload')
-    .eq('collection_key', key)
-    .maybeSingle();
+  // Final safety pass
+  const latestPayload = cloudflareActive
+    ? (await cfFetchRows([key]))[0]?.payload
+    : (
+        await supabase!
+          .from(TABLE_NAME)
+          .select('payload')
+          .eq('collection_key', key)
+          .maybeSingle()
+      ).data?.payload;
 
   const finalMerged =
     key === 'settings'
-      ? mergeSettingsPayload(
-          latestRow.data?.payload,
-          lastCloudBaseline.get(key),
-          delta.fullPayload
-        )
-      : applyDeltaToArray(
-          key,
-          Array.isArray(latestRow.data?.payload) ? latestRow.data!.payload : [],
-          delta
-        );
+      ? mergeSettingsPayload(latestPayload, lastCloudBaseline.get(key), delta.fullPayload)
+      : applyDeltaToArray(key, Array.isArray(latestPayload) ? latestPayload : [], delta);
 
   const finalToken = createWriteToken(delta.updatedBy);
-  const { error: finalErr } = await supabase.from(TABLE_NAME).upsert(
-    {
+  if (cloudflareActive) {
+    await cfPutRow({
       collection_key: key,
       payload: finalMerged,
       updated_by: finalToken,
-    },
-    { onConflict: 'collection_key' }
-  );
-  if (finalErr) throw finalErr;
+      upsert: true,
+    });
+  } else {
+    const { error: finalErr } = await supabase!.from(TABLE_NAME).upsert(
+      {
+        collection_key: key,
+        payload: finalMerged,
+        updated_by: finalToken,
+      },
+      { onConflict: 'collection_key' }
+    );
+    if (finalErr) throw finalErr;
+  }
 
   persistCloudVersion(key, finalToken);
   finalizeCommittedPayload(key, finalMerged);
@@ -733,7 +989,6 @@ const finalizeCommittedPayload = (key: SchoolCollectionKey, mergedPayload: unkno
   const mergedJson = safeStringify(mergedPayload);
   markCollectionSynced(key, mergedPayload);
 
-  // If our merge absorbed concurrent uploads from another teacher, reconcile local React state immediately
   if (mergedJson && prevSynced && mergedJson !== prevSynced) {
     const newerPending = pendingDeltas.get(key);
     const reconciled =
@@ -758,7 +1013,7 @@ const enqueueCollectionFlush = (key: SchoolCollectionKey): void => {
         await commitDeltaAtomically(key, delta);
         failedOutboxKeys.delete(key);
       } catch (err) {
-        console.error(`[Supabase] Penundaan sinkronisasi "${key}" (akan dicoba ulang otomatis):`, err);
+        console.error(`[CloudSync] Penundaan sinkronisasi "${key}" (akan dicoba ulang otomatis):`, err);
         const currentPending = pendingDeltas.get(key);
         pendingDeltas.set(key, combineDeltas(key, delta, currentPending || delta));
         failedOutboxKeys.add(key);
@@ -771,7 +1026,6 @@ const enqueueCollectionFlush = (key: SchoolCollectionKey): void => {
 const getDebounceMs = (key: SchoolCollectionKey): number => {
   const jitter = Math.floor(Math.random() * 240);
   if (key === 'activity_logs') {
-    // Batch rapid activity log entries into a single compact cloud write every ~12s
     return 12000 + Math.floor(Math.random() * 2500);
   }
   return 450 + jitter;
@@ -783,7 +1037,8 @@ export const scheduleCollectionSync = (
   updatedBy = 'system',
   immediateOrOptions: boolean | SyncScheduleOptions = false
 ): void => {
-  if (!supabase) return;
+  if (!cloudflareActive && !supabase) return;
+  if (cloudflareActive && !inMemoryCloudToken) return;
 
   const opts: SyncScheduleOptions =
     typeof immediateOrOptions === 'boolean'
@@ -799,7 +1054,6 @@ export const scheduleCollectionSync = (
     return;
   }
 
-  // Compute exact delta against the last local snapshot (or cloud baseline)
   let nextDelta: CollectionDelta;
   if (replaceAll || key === 'settings' || !Array.isArray(payload)) {
     nextDelta = {
@@ -815,7 +1069,6 @@ export const scheduleCollectionSync = (
     nextDelta = computeArrayDelta(key, prevArray, payload, updatedBy);
     nextDelta.fullPayload = safeClone(payload);
 
-    // Skip no-op writes when nothing actually changed
     if (!immediate && nextDelta.upserts.size === 0 && nextDelta.deletes.size === 0) {
       lastSyncedJson.set(key, serialized);
       lastLocalSnapshot.set(key, safeClone(payload));
@@ -848,7 +1101,7 @@ export const scheduleCollectionSync = (
 };
 
 export const flushPendingSchoolSync = (): void => {
-  if (!supabase) return;
+  if (!cloudflareActive && !supabase) return;
 
   pendingTimers.forEach((timer) => clearTimeout(timer));
   pendingTimers.clear();
@@ -884,13 +1137,11 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * Low-Egress Filtered Realtime Channel:
- * Subscribes ONLY to `collection_key=eq.notifications` (tiny payload) instead of all 20 rows!
- * Prevents Supabase from broadcasting multi-megabyte JSON rows (`attendance_sessions`, `grades`,
- * `activity_logs`, `settings`, etc.) to 50+ connected browsers on every single Save click.
+ * Low-Egress Filtered Realtime Channel (active only when running on Supabase fallback).
+ * On Cloudflare D1, version-checked lightweight polling handles updates cleanly with zero egress limits.
  */
 const ensureSharedRealtimeChannel = (): void => {
-  if (!supabase || sharedRealtimeChannel) return;
+  if (cloudflareActive || !supabase || sharedRealtimeChannel) return;
 
   sharedRealtimeChannel = supabase
     .channel(`school_notif_shared_${CLIENT_INSTANCE_ID}`)
@@ -908,7 +1159,6 @@ const ensureSharedRealtimeChannel = (): void => {
           | undefined;
         if (!record || !record.collection_key) return;
 
-        // Ignore our own write echoes
         if (isOwnWriteToken(record.updated_by)) {
           return;
         }
@@ -921,10 +1171,8 @@ const ensureSharedRealtimeChannel = (): void => {
           persistCloudVersion(key, record.updated_by);
         }
 
-        // Always update cloud baseline to latest remote state
         lastCloudBaseline.set(key, safeClone(record.payload));
 
-        // Preserve any unsaved local edits while merging incoming remote updates
         const localPending = pendingDeltas.get(key);
         let payloadToDeliver: unknown = record.payload;
         if (localPending && Array.isArray(record.payload) && !localPending.replaceAll) {
@@ -956,16 +1204,15 @@ const teardownSharedRealtimeChannel = (): void => {
   void supabase.removeChannel(ch);
 };
 
-/**
- * Registers a listener on the SINGLE shared low-egress Realtime channel for this browser tab.
- */
 export const subscribeToSchoolStore = (
   onRemoteUpdate: RemoteUpdateListener
 ): (() => void) => {
-  if (!supabase) return () => {};
+  if (!cloudflareActive && !supabase) return () => {};
 
   remoteListeners.add(onRemoteUpdate);
-  ensureSharedRealtimeChannel();
+  if (!cloudflareActive) {
+    ensureSharedRealtimeChannel();
+  }
 
   return () => {
     remoteListeners.delete(onRemoteUpdate);

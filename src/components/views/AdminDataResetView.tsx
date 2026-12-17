@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool, OperationalDataCategory } from '../../context/SchoolContext';
-import { isSupabaseConfigured } from '../../lib/supabase';
+import { isCloudBackendConfigured, isCloudflareD1Active } from '../../lib/supabase';
 
 interface CategoryMeta {
   key: OperationalDataCategory;
@@ -286,7 +286,11 @@ export const AdminDataResetView: React.FC = () => {
     setResultBanner({
       title: `Berhasil Reset ${result.totalCleared} Data Serahan ke Nol (0)`,
       detail: `${modalCategories.length} kategori data transaksi telah dikosongkan dan langsung tersinkronisasi${
-        isSupabaseConfigured ? ' ke database cloud (Supabase) & seluruh perangkat guru' : ' ke penyimpanan lokal'
+        isCloudBackendConfigured()
+          ? isCloudflareD1Active()
+            ? ' ke database cloud (Cloudflare D1) & seluruh perangkat guru'
+            : ' ke database cloud (Supabase) & seluruh perangkat guru'
+          : ' ke penyimpanan lokal'
       }. Seluruh Data Master tetap aman 100%.${semesterNote}`,
     });
 

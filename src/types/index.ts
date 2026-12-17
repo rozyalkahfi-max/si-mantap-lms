@@ -16,7 +16,7 @@ export interface UserAccount {
   lastLogin?: string;
   passwordHash?: string;
   password?: string;
-  authProvider?: 'supabase' | 'local';
+  authProvider?: 'supabase' | 'cloudflare' | 'local';
 }
 
 export interface Student {

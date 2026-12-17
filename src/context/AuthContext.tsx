@@ -5,6 +5,11 @@ import { normalizePersonName } from '../utils/teacherScheduleHelper';
 import {
   supabase,
   isSupabaseConfigured,
+  isCloudflareD1Active,
+  detectCloudflareBackend,
+  cloudflareLogin,
+  cloudflareSetupAdmin,
+  setCloudAuthToken,
   fetchSingleSchoolCollection,
   fetchSelectedSchoolCollections,
   markCollectionSynced,
@@ -21,7 +26,7 @@ interface TabSessionSnapshot {
   username: string;
   activeRole: UserRole;
   showPortalSelector: boolean;
-  authProvider: 'supabase' | 'local';
+  authProvider: 'supabase' | 'cloudflare' | 'local';
   userSnapshot: UserAccount;
 }
 
@@ -55,6 +60,13 @@ interface AuthContextType {
   activeRole: UserRole;
   allUsers: UserAccount[];
   isAuthInitializing: boolean;
+  isCloudflareMode: boolean;
+  needsCloudflareAdminSetup: boolean;
+  setupCloudflareAdmin: (
+    email: string,
+    password: string,
+    name: string
+  ) => Promise<{ success: boolean; message?: string }>;
   login: (identifier: string, password: string) => Promise<{ success: boolean; message?: string }>;
   logout: () => Promise<void>;
   switchRole: (role: UserRole) => void;
@@ -302,9 +314,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [activeRole, setActiveRole] = useState<UserRole>(
     () => initialTabSession?.activeRole || 'admin_operator'
   );
-  const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(
-    () => isSupabaseConfigured && initialTabSession?.authProvider !== 'local'
-  );
+  const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(true);
+  const [isCloudflareMode, setIsCloudflareMode] = useState<boolean>(false);
+  const [needsCloudflareAdminSetup, setNeedsCloudflareAdminSetup] = useState<boolean>(false);
   const [showPortalSelector, setShowPortalSelector] = useState<boolean>(
     () => Boolean(initialTabSession?.showPortalSelector)
   );
@@ -318,18 +330,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearLegacyLocalSupabaseSession();
   }, []);
 
-  // Restore active tab-scoped Supabase Auth session on reload & subscribe to sign-out events
+  // Detect Cloudflare D1 backend first; otherwise fall back to Supabase Auth / local mode
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setIsAuthInitializing(false);
-      return;
-    }
-
     let cancelled = false;
+    let authUnsubscribe: (() => void) | null = null;
+
     (async () => {
       try {
+        const cfStatus = await detectCloudflareBackend();
+        if (cancelled) return;
+
+        if (cfStatus.active) {
+          setIsCloudflareMode(true);
+          setNeedsCloudflareAdminSetup(cfStatus.needsAdminSetup);
+          // Require fresh server-verified login when running on Cloudflare D1 (Bearer token is strictly in memory)
+          setCurrentUser(null);
+          writeTabSession(null);
+          setIsAuthInitializing(false);
+          return;
+        }
+
+        if (!isSupabaseConfigured || !supabase) {
+          setIsAuthInitializing(false);
+          return;
+        }
+
         const savedTab = readTabSession();
-        // If current tab has an active staff session, keep it instead of restoring Supabase session
         if (savedTab?.authProvider === 'local') {
           if (!cancelled) setIsAuthInitializing(false);
           return;
@@ -351,8 +377,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             writeTabSession(null);
           }
         }
+
+        const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+          if (event === 'SIGNED_OUT') {
+            setCurrentUser((prev) => {
+              if (prev?.authProvider === 'supabase') {
+                writeTabSession(null);
+                return null;
+              }
+              return prev;
+            });
+            setShowPortalSelector(false);
+          } else if (event === 'TOKEN_REFRESHED' && session?.user) {
+            setCurrentUser((prev) =>
+              prev?.authProvider === 'supabase'
+                ? { ...prev, email: session.user.email || prev.email }
+                : prev
+            );
+          }
+        });
+        authUnsubscribe = () => authListener.subscription.unsubscribe();
       } catch (err) {
-        console.error('[Supabase Auth] Gagal memeriksa sesi:', err);
+        console.error('[Auth] Gagal memeriksa sesi:', err);
       } finally {
         if (!cancelled) {
           setIsAuthInitializing(false);
@@ -360,37 +406,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     })();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT') {
-        setCurrentUser((prev) => {
-          if (prev?.authProvider === 'supabase') {
-            writeTabSession(null);
-            return null;
-          }
-          return prev;
-        });
-        setShowPortalSelector(false);
-      } else if (event === 'TOKEN_REFRESHED' && session?.user) {
-        setCurrentUser((prev) =>
-          prev?.authProvider === 'supabase'
-            ? { ...prev, email: session.user.email || prev.email }
-            : prev
-        );
-      }
-    });
-
     return () => {
       cancelled = true;
-      authListener.subscription.unsubscribe();
+      if (authUnsubscribe) authUnsubscribe();
     };
   }, []);
 
-  // Keep tab-scoped session snapshot synced for seamless page reloads (never stores passwords)
+  // Keep tab-scoped session snapshot synced (never stores passwords or Bearer tokens)
   useEffect(() => {
     if (!currentUser) {
       if (!isAuthInitializing) {
         writeTabSession(null);
       }
+      return;
+    }
+    if (currentUser.authProvider === 'cloudflare') {
+      // Do not persist Cloudflare sessions in storage because Bearer token is strictly in memory
       return;
     }
     const safeUser = stripSensitiveFields(currentUser);
@@ -404,8 +435,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [currentUser, activeRole, showPortalSelector, isAuthInitializing]);
 
-  // Hydrate school user accounts from Supabase with version-checked lightweight batch fetch (0 payload bytes when unchanged!)
+  // Hydrate school user accounts:
+  // - On Cloudflare D1: only fetch `users` AFTER login (pre-login auth runs securely on server)
+  // - On Supabase fallback: lightweight version-checked pre-login boot
   useEffect(() => {
+    if (isAuthInitializing) return;
+
+    if (isCloudflareD1Active()) {
+      if (!currentUser) {
+        cloudUsersReadyRef.current = false;
+        return;
+      }
+      let cancelled = false;
+      (async () => {
+        const cloudUsers = await fetchSingleSchoolCollection('users', {
+          hasLocalCache:
+            typeof window !== 'undefined' &&
+            window.localStorage.getItem('SIMANTAP_LMS_users') !== null &&
+            initialUsersRef.current.length > 0,
+          forceRefresh: currentUser.role === 'admin_operator',
+        });
+        if (cancelled) return;
+        if (Array.isArray(cloudUsers)) {
+          const deduped = deduplicateUsers(cloudUsers as UserAccount[]);
+          markCollectionSynced('users', deduped);
+          setAllUsers(deduped);
+        } else {
+          markCollectionSynced('users', initialUsersRef.current);
+        }
+        cloudUsersReadyRef.current = true;
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     if (!isSupabaseConfigured) {
       cloudUsersReadyRef.current = true;
       return;
@@ -421,7 +485,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         window.localStorage.getItem('SIMANTAP_LMS_users') !== null &&
         initialUsersRef.current.length > 0;
 
-      // Shares the exact same deduplicated HTTP call with SchoolContext's login-screen settings check!
       const bootData = await fetchSelectedSchoolCollections(['settings', 'users'], {
         cachedKeys: {
           settings: hasWarmSettings,
@@ -434,7 +497,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (Array.isArray(cloudUsers)) {
         const typedUsers = cloudUsers as UserAccount[];
         const deduped = deduplicateUsers(typedUsers);
-        // Never trigger unauthenticated write storms from 51 login screens; just mark synced cleanly
         markCollectionSynced('users', deduped);
         setAllUsers(deduped);
         setCurrentUser((prev) => {
@@ -453,11 +515,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isAuthInitializing, currentUser?.id, isCloudflareMode]);
 
-  // Only attach to the shared Realtime channel AFTER user logs in (saves 51 idle WebSockets on the login page!)
+  // Only attach to the shared Realtime channel AFTER user logs in (Supabase fallback only)
   useEffect(() => {
-    if (!isSupabaseConfigured || !currentUser) return;
+    if (isCloudflareD1Active() || !isSupabaseConfigured || !currentUser) return;
 
     const unsubscribe = subscribeToSchoolStore((key, payload) => {
       if (key !== 'users' || !Array.isArray(payload)) return;
@@ -485,7 +547,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error(e);
     }
     if (cloudUsersReadyRef.current) {
-      scheduleCollectionSync('users', allUsers, currentUser?.username || 'system');
+      if (!isCloudflareD1Active() || currentUser?.role === 'admin_operator') {
+        scheduleCollectionSync('users', allUsers, currentUser?.username || 'system');
+      }
     }
   }, [allUsers]);
 
@@ -510,6 +574,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const setupCloudflareAdmin = async (
+    email: string,
+    password: string,
+    name: string
+  ): Promise<{ success: boolean; message?: string }> => {
+    const res = await cloudflareSetupAdmin(email, password, name);
+    if (!res.ok || !res.account) {
+      return { success: false, message: res.error || 'Gagal membuat akun Admin awal.' };
+    }
+    const adminAccount = stripSensitiveFields(res.account as unknown as UserAccount);
+    setNeedsCloudflareAdminSetup(false);
+    setCurrentUser(adminAccount);
+    setActiveRole('admin_operator');
+    setShowPortalSelector(false);
+    return { success: true };
+  };
+
   const executeLogin = async (
     identifier: string,
     password: string
@@ -521,7 +602,106 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, message: 'Email/username dan kata sandi wajib diisi.' };
     }
 
-    // 1. Primary Authentication via Supabase Auth (for Admin & any Supabase Auth email account)
+    // 0. Server-Verified Cloudflare D1 Authentication (when deployed on Cloudflare Pages + D1)
+    if (isCloudflareD1Active()) {
+      const cfRes = await cloudflareLogin(trimmed, rawPassword);
+      if (!cfRes.ok || !cfRes.account) {
+        return {
+          success: false,
+          message: cfRes.error || 'Email/username atau kata sandi salah.',
+        };
+      }
+
+      const rawAcc = cfRes.account as unknown as UserAccount;
+      let enrichedAcc: UserAccount = {
+        ...rawAcc,
+        authProvider: 'cloudflare',
+        availableRoles:
+          Array.isArray(rawAcc.availableRoles) && rawAcc.availableRoles.length > 0
+            ? rawAcc.availableRoles
+            : [rawAcc.role],
+      };
+
+      // Enrich multi-role assignments (Wali Kelas, Guru Piket, Guru BK, Kepala Sekolah) for staff accounts
+      if (enrichedAcc.role !== 'admin_operator') {
+        let teachers = SchoolStorage.getTeachers();
+        if (teachers.length === 0) {
+          const bootMaster = await fetchSelectedSchoolCollections([
+            'teachers',
+            'classes',
+            'schedules',
+            'picket_schedules',
+            'gate_picket_schedules',
+            'bk_assignments',
+          ]);
+          if (bootMaster) {
+            if (Array.isArray(bootMaster.teachers) && bootMaster.teachers.length > 0) {
+              teachers = bootMaster.teachers as Teacher[];
+              SchoolStorage.saveTeachers(teachers);
+            }
+            if (Array.isArray(bootMaster.classes) && bootMaster.classes.length > 0) {
+              SchoolStorage.saveClasses(bootMaster.classes);
+            }
+            if (Array.isArray(bootMaster.schedules) && bootMaster.schedules.length > 0) {
+              SchoolStorage.saveSchedules(bootMaster.schedules);
+            }
+            if (Array.isArray(bootMaster.picket_schedules) && bootMaster.picket_schedules.length > 0) {
+              SchoolStorage.savePicketSchedules(bootMaster.picket_schedules);
+            }
+            if (
+              Array.isArray(bootMaster.gate_picket_schedules) &&
+              bootMaster.gate_picket_schedules.length > 0
+            ) {
+              SchoolStorage.saveGatePicketSchedules(bootMaster.gate_picket_schedules);
+            }
+            if (Array.isArray(bootMaster.bk_assignments) && bootMaster.bk_assignments.length > 0) {
+              SchoolStorage.saveBKAssignments(bootMaster.bk_assignments);
+            }
+          }
+        }
+
+        const matchedTeacher = teachers.find(
+          (t) =>
+            t.username.toLowerCase() === enrichedAcc.username.toLowerCase() ||
+            (t.email && enrichedAcc.email && t.email.toLowerCase() === enrichedAcc.email.toLowerCase())
+        );
+
+        if (matchedTeacher) {
+          const { detectedRoles, detectedClassId, detectedTeacherCode, detectedSubject } =
+            detectTeacherRoles(matchedTeacher);
+          const mergedRoles = Array.from(
+            new Set<UserRole>([...detectedRoles, ...(enrichedAcc.availableRoles || [])])
+          );
+          enrichedAcc = {
+            ...enrichedAcc,
+            name: matchedTeacher.name || enrichedAcc.name,
+            role: mergedRoles.includes(enrichedAcc.role) ? enrichedAcc.role : mergedRoles[0],
+            availableRoles: mergedRoles,
+            classId: detectedClassId || enrichedAcc.classId,
+            teacherCode: detectedTeacherCode || enrichedAcc.teacherCode,
+            subject: detectedSubject || enrichedAcc.subject,
+          };
+        }
+      }
+
+      const safeAcc = stripSensitiveFields(enrichedAcc);
+
+      const hasMultiRole = safeAcc.availableRoles.length > 1;
+      setCurrentUser(safeAcc);
+      setActiveRole(safeAcc.availableRoles[0] || safeAcc.role);
+      setShowPortalSelector(hasMultiRole);
+
+      SchoolStorage.logActivity(
+        safeAcc.name,
+        safeAcc.role,
+        'Login Berhasil',
+        'Master',
+        `Pengguna ${safeAcc.email || safeAcc.username} masuk melalui server Cloudflare D1.`
+      );
+      return { success: true };
+    }
+
+    // 1. Primary Authentication via Supabase Auth (fallback when deployed on Supabase)
     let supabaseAuthErrorMsg: string | null = null;
 
     if (trimmed.includes('@') && (!isSupabaseConfigured || !supabase)) {
@@ -803,8 +983,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
     }
     writeTabSession(null);
+    setCloudAuthToken(null);
     clearLegacyLocalSupabaseSession();
-    if (isSupabaseConfigured && supabase) {
+    if (!isCloudflareD1Active() && isSupabaseConfigured && supabase) {
       try {
         await supabase.auth.signOut();
       } catch (err) {
@@ -929,7 +1110,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const replaceAllUsers = (users: UserAccount[]) => {
     const deduped = deduplicateUsers(users);
     setAllUsers(deduped);
-    if (cloudUsersReadyRef.current) {
+    if (cloudUsersReadyRef.current || currentUser?.role === 'admin_operator') {
       scheduleCollectionSync('users', deduped, currentUser?.username || 'admin', {
         immediate: true,
         replaceAll: true,
@@ -972,6 +1153,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeRole,
         allUsers,
         isAuthInitializing,
+        isCloudflareMode,
+        needsCloudflareAdminSetup,
+        setupCloudflareAdmin,
         login,
         logout,
         switchRole,

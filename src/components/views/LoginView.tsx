@@ -30,11 +30,13 @@ const ID_MONTHS = [
 ];
 
 export const LoginView: React.FC = () => {
-  const { login } = useAuth();
+  const { login, needsCloudflareAdminSetup, setupCloudflareAdmin } = useAuth();
   const { settings } = useSchool();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [setupName, setSetupName] = useState('Admin Operator Sekolah');
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -92,6 +94,22 @@ export const LoginView: React.FC = () => {
     setIsLoading(true);
 
     try {
+      if (needsCloudflareAdminSetup) {
+        if (password.trim().length < 8) {
+          setErrorMessage('Kata sandi Admin minimal 8 karakter.');
+          return;
+        }
+        if (password !== setupConfirmPassword) {
+          setErrorMessage('Konfirmasi kata sandi tidak cocok.');
+          return;
+        }
+        const setupRes = await setupCloudflareAdmin(identifier, password, setupName);
+        if (!setupRes.success) {
+          setErrorMessage(setupRes.message || 'Gagal membuat akun Admin awal.');
+        }
+        return;
+      }
+
       const result = await login(identifier, password);
       if (!result.success) {
         setErrorMessage(
@@ -324,10 +342,12 @@ export const LoginView: React.FC = () => {
             <div className="flex items-center justify-between gap-3 mb-5 md:mb-7">
               <div>
                 <h3 className="text-lg sm:text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
-                  Masuk ke Portal
+                  {needsCloudflareAdminSetup ? 'Aktifkan Akun Admin' : 'Masuk ke Portal'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5 md:mt-1">
-                  Masuk menggunakan akun resmi sekolah Anda
+                  {needsCloudflareAdminSetup
+                    ? 'Buat akun Admin utama sekali saja untuk mulai memulihkan backup data'
+                    : 'Masuk menggunakan akun resmi sekolah Anda'}
                 </p>
               </div>
               <div className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-blue-50 border border-blue-100/90 text-blue-600 flex items-center justify-center shrink-0">
@@ -342,23 +362,50 @@ export const LoginView: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5 md:space-y-4">
+              {needsCloudflareAdminSetup && (
+                <div>
+                  <label
+                    htmlFor="setup-admin-name"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Nama Admin Sekolah
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="setup-admin-name"
+                      type="text"
+                      value={setupName}
+                      onChange={(e) => setSetupName(e.target.value)}
+                      required
+                      placeholder="Contoh: Admin Operator SMPN 1"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-base sm:text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label
                   htmlFor="login-identifier"
                   className="block text-xs font-semibold text-slate-700 mb-1.5"
                 >
-                  Email atau Username
+                  {needsCloudflareAdminSetup ? 'Email Admin Utama' : 'Email atau Username'}
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="login-identifier"
-                    type="text"
+                    type={needsCloudflareAdminSetup ? 'email' : 'text'}
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     required
                     autoComplete="username"
-                    placeholder="Masukkan email atau username"
+                    placeholder={
+                      needsCloudflareAdminSetup
+                        ? 'Masukkan email Admin (mis. admin@sekolah.sch.id)'
+                        : 'Masukkan email atau username'
+                    }
                     className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-base sm:text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
                   />
                 </div>
@@ -369,7 +416,7 @@ export const LoginView: React.FC = () => {
                   htmlFor="login-password"
                   className="block text-xs font-semibold text-slate-700 mb-1.5"
                 >
-                  Kata Sandi
+                  {needsCloudflareAdminSetup ? 'Kata Sandi Admin (min. 8 karakter)' : 'Kata Sandi'}
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -379,7 +426,7 @@ export const LoginView: React.FC = () => {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
-                    autoComplete="current-password"
+                    autoComplete={needsCloudflareAdminSetup ? 'new-password' : 'current-password'}
                     placeholder="Masukkan kata sandi"
                     className="w-full min-h-[44px] pl-10 pr-11 py-2.5 text-base sm:text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
                   />
@@ -394,12 +441,42 @@ export const LoginView: React.FC = () => {
                 </div>
               </div>
 
+              {needsCloudflareAdminSetup && (
+                <div>
+                  <label
+                    htmlFor="setup-confirm-password"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Ulangi Kata Sandi Admin
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="setup-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      value={setupConfirmPassword}
+                      onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                      required
+                      autoComplete="new-password"
+                      placeholder="Ulangi kata sandi"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-base sm:text-sm bg-[#edf3ff]/85 border border-blue-100 hover:border-blue-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600 text-slate-900 placeholder:text-slate-400 transition-all"
+                    />
+                  </div>
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={isLoading}
                 className="w-full min-h-[46px] py-3 px-4 mt-1.5 md:mt-2 bg-[#1254f5] hover:bg-[#0d44cc] active:scale-[0.99] text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                <span>{isLoading ? 'Memverifikasi...' : 'Masuk'}</span>
+                <span>
+                  {isLoading
+                    ? 'Memverifikasi...'
+                    : needsCloudflareAdminSetup
+                    ? 'Buat Akun Admin & Masuk'
+                    : 'Masuk'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
