@@ -19,6 +19,14 @@ export interface UserAccount {
   authProvider?: 'supabase' | 'cloudflare' | 'local';
 }
 
+export type StudentReligion =
+  | 'Islam'
+  | 'Kristen'
+  | 'Katolik'
+  | 'Hindu'
+  | 'Buddha'
+  | 'Konghucu';
+
 export interface Student {
   id: string; // Unique student ID, e.g. STD001
   nis: string; // Nomor Induk Siswa (e.g. 24001)
@@ -26,6 +34,7 @@ export interface Student {
   name: string;
   classId: string; // e.g. '7A', '8B', '9C'
   gender: 'L' | 'P';
+  religion?: StudentReligion; // Agama siswa: Islam, Kristen, Katolik, Hindu, Buddha, Konghucu
   status: 'Aktif' | 'Mutasi' | 'Lulus' | 'Nonaktif';
 }
 

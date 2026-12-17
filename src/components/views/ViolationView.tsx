@@ -5,8 +5,17 @@ import { useAuth } from '../../context/AuthContext';
 import { ViolationRecord } from '../../types';
 import { isTeacherBK } from '../../utils/storage';
 import { DataTable, ColumnDef } from '../common/DataTable';
-import { getTeacherTaughtClasses, resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import {
+  getTeacherSchedules,
+  getTeacherTaughtClasses,
+  resolveTeacherProfile,
+} from '../../utils/teacherScheduleHelper';
 import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
+import {
+  detectTeacherReligion,
+  getEffectiveTeacherClassIds,
+  filterStudentsForSubjectClass,
+} from '../../utils/religionHelper';
 
 export const ViolationView: React.FC = () => {
   const {
@@ -84,11 +93,27 @@ export const ViolationView: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Classes taught by Guru Mapel (strictly from teacherScheduleHelper)
+  const teacherSchedules = useMemo(() => {
+    if (!isGuruMapel) return [];
+    return getTeacherSchedules(schedules, currentUser, teachers);
+  }, [schedules, isGuruMapel, currentUser, teachers]);
+
+  const teacherReligion = useMemo(() => {
+    if (!isGuruMapel) return null;
+    return detectTeacherReligion(teacherProfile.subject || currentUser?.subject, teacherSchedules);
+  }, [isGuruMapel, teacherProfile.subject, currentUser?.subject, teacherSchedules]);
+
+  // Classes taught by Guru Mapel (auto-includes matching religion rombels for PAH/PAKP/PAKK/PAI)
   const taughtClassIds = useMemo(() => {
     if (!isGuruMapel) return [];
-    return getTeacherTaughtClasses(schedules, currentUser, teachers);
-  }, [schedules, isGuruMapel, currentUser, teachers]);
+    const scheduled = getTeacherTaughtClasses(schedules, currentUser, teachers);
+    return getEffectiveTeacherClassIds({
+      scheduledClassIds: scheduled,
+      teacherReligion,
+      students,
+      classes,
+    });
+  }, [schedules, isGuruMapel, currentUser, teachers, teacherReligion, students, classes]);
 
   // Students eligible for this user to report
   const eligibleStudents = useMemo(() => {
@@ -96,17 +121,29 @@ export const ViolationView: React.FC = () => {
       return walasClassId ? students.filter((s) => s.classId === walasClassId) : [];
     }
     if (isGuruMapel) {
-      return taughtClassIds.length > 0
-        ? students.filter((s) => taughtClassIds.includes(s.classId))
-        : [];
+      if (taughtClassIds.length === 0) return [];
+      if (teacherReligion) {
+        const map = new Map<string, (typeof students)[number]>();
+        taughtClassIds.forEach((cid) => {
+          filterStudentsForSubjectClass(students, cid, teacherReligion).forEach((s) =>
+            map.set(s.id, s)
+          );
+        });
+        return Array.from(map.values()).sort(
+          (a, b) => a.classId.localeCompare(b.classId) || a.name.localeCompare(b.name)
+        );
+      }
+      const taughtSet = new Set(taughtClassIds.map((c) => c.toUpperCase()));
+      return students.filter((s) => taughtSet.has(s.classId.toUpperCase()));
     }
     return students;
-  }, [students, isWaliKelas, isGuruMapel, walasClassId, taughtClassIds]);
+  }, [students, isWaliKelas, isGuruMapel, walasClassId, taughtClassIds, teacherReligion]);
 
   // Scoped class options for filter dropdown
   const filterClassOptions = useMemo(() => {
     if (isGuruMapel) {
-      return classes.filter((c) => taughtClassIds.includes(c.classId));
+      const taughtSet = new Set(taughtClassIds.map((c) => c.toUpperCase()));
+      return classes.filter((c) => taughtSet.has(c.classId.toUpperCase()));
     }
     if (activeRole === 'guru_bk' && bkFilterScope === 'binaan' && myAssignedClasses.length > 0) {
       return classes.filter((c) => myBkClassesSet.has(c.classId));

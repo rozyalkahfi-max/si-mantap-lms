@@ -38,11 +38,27 @@ import {
   SCHOOL_DAYS,
 } from '../../utils/schoolBellSchedule';
 import { isKbmJournalSession } from '../../utils/attendancePolicyHelper';
+import {
+  detectTeacherReligion,
+  getEffectiveTeacherClassIds,
+  filterStudentsForSubjectClass,
+  RELIGION_SUBJECT_LABEL,
+} from '../../utils/religionHelper';
 
 const DAYS_LIST = SCHOOL_DAYS;
 
 export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> = ({ onNavigate }) => {
-  const { schedules, attendanceSessions, settings, teachers, picketSchedules, gatePicketSchedules, picketJournals } = useSchool();
+  const {
+    schedules,
+    students,
+    classes,
+    attendanceSessions,
+    settings,
+    teachers,
+    picketSchedules,
+    gatePicketSchedules,
+    picketJournals,
+  } = useSchool();
   const { currentUser } = useAuth();
 
   // Determine current day of week in Indonesian
@@ -83,10 +99,32 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
       .sort((a, b) => a.period - b.period);
   }, [myConsolidatedSchedules, selectedDay]);
 
-  // Strictly the unique classes taught by this teacher from their schedule
+  // Detect if this teacher teaches a religious education subject (PAH, PAKP, PAKK, PAI, PAB, PAKH)
+  const teacherReligion = useMemo(() => {
+    return detectTeacherReligion(teacherSubject, myRawSchedules);
+  }, [teacherSubject, myRawSchedules]);
+
+  // Unique classes taught by this teacher (auto-includes matching religion rombels for PAH/PAKP/PAKK/PAI)
   const myClasses = useMemo(() => {
-    return getTeacherTaughtClasses(schedules, currentUser, teachers);
-  }, [schedules, currentUser, teachers]);
+    const scheduled = getTeacherTaughtClasses(schedules, currentUser, teachers);
+    return getEffectiveTeacherClassIds({
+      scheduledClassIds: scheduled,
+      teacherReligion,
+      students,
+      classes,
+    });
+  }, [schedules, currentUser, teachers, teacherReligion, students, classes]);
+
+  const myReligionStudentCount = useMemo(() => {
+    if (!teacherReligion) return 0;
+    const uniqueIds = new Set<string>();
+    myClasses.forEach((cid) => {
+      filterStudentsForSubjectClass(students, cid, teacherReligion, { activeOnly: true }).forEach((s) =>
+        uniqueIds.add(s.id)
+      );
+    });
+    return uniqueIds.size;
+  }, [teacherReligion, myClasses, students]);
 
   // Integrated Jadwal Piket Guru for this teacher (appears automatically if uploaded in Picket Master)
   const myPicketSchedules = useMemo(() => {
@@ -189,6 +227,48 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
           </button>
         </div>
       </div>
+
+      {/* Automatic Religion Routing Banner for PAH / PAKP / PAKK / PAI */}
+      {teacherReligion && (
+        <div
+          className={`rounded-xl px-4 py-3 border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+            myReligionStudentCount > 0
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              : 'bg-amber-50 border-amber-200 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <Sparkles
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                myReligionStudentCount > 0 ? 'text-emerald-600' : 'text-amber-600'
+              }`}
+            />
+            <div>
+              <strong className="font-bold">
+                Deteksi Otomatis Siswa {RELIGION_SUBJECT_LABEL[teacherReligion]}
+              </strong>
+              <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">
+                {myReligionStudentCount > 0 ? (
+                  <>
+                    Sistem mendeteksi <strong>{myReligionStudentCount} siswa aktif</strong> beragama{' '}
+                    <strong>{teacherReligion}</strong> di <strong>{myClasses.length} rombel</strong> ({myClasses.join(', ')}). Rombel dan siswa otomatis tampil pada Jurnal KBM, Penilaian, Sikap, dan Pelanggaran.
+                  </>
+                ) : (
+                  <>
+                    Belum ada siswa beragama <strong>{teacherReligion}</strong> yang tercatat pada kolom Agama di Data Master Siswa. Minta Admin melengkapi kolom <strong>Agama</strong> pada Master Siswa agar rombel &amp; daftar siswa Anda terisi otomatis.
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => onNavigate('grading')}
+            className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 self-start sm:self-center"
+          >
+            Buka Penilaian ({myReligionStudentCount} Siswa)
+          </button>
+        </div>
+      )}
 
       {/* KPI Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">

@@ -74,7 +74,7 @@ export const ExcelImportView: React.FC = () => {
   const handleDownloadTemplate = () => {
     switch (activeTab) {
       case 'siswa':
-        generateStudentTemplate();
+        generateStudentTemplate(students);
         break;
       case 'guru':
         generateTeacherTemplate();
@@ -155,7 +155,9 @@ export const ExcelImportView: React.FC = () => {
 
     if (activeTab === 'siswa') {
       const res = importStudentsBatch(validItems);
-      setImportSuccessMessage(`Berhasil mengimpor ${res.added} siswa ke dalam basis data sekolah.`);
+      setImportSuccessMessage(
+        `Berhasil memproses data siswa: ${res.added} siswa baru ditambahkan, ${res.updated} siswa diperbarui (termasuk kolom Agama — otomatis terhubung ke Guru PAI, PAKP, PAKK, dan PAH).`
+      );
     } else if (activeTab === 'guru') {
       const res = importTeachersBatch(validItems);
       setImportSuccessMessage(
@@ -451,7 +453,7 @@ export const ExcelImportView: React.FC = () => {
       {/* Format Specification Banner */}
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
         <div className="text-xs font-bold text-slate-800 mb-1">
-          {activeTab === 'siswa' && 'Format Kolom: No | ID | NIS | NISN | Nama | Kelas'}
+          {activeTab === 'siswa' && 'Format Kolom: No | ID | NIS | NISN | Nama | Kelas | Jenis Kelamin (L/P) | Agama (Islam / Kristen / Katolik / Hindu / Buddha / Konghucu)'}
           {activeTab === 'guru' && 'Format Kolom: Username | Password | NIP | Nama | Jabatan | Mata Pelajaran | Wali Kelas'}
           {activeTab === 'wali_kelas' && 'Format Kolom: Username | Password | Kelas ID | Tahun Ajaran'}
           {activeTab === 'bk_assignment' && 'Format Kolom: No | Nama Siswa | Kelas | Guru BK'}
@@ -461,7 +463,7 @@ export const ExcelImportView: React.FC = () => {
           {activeTab === 'pelanggaran' && 'Format Kolom: Kode | Kategori (Ringan / Sedang / Berat) | Nama Pelanggaran | Poin | Keterangan'}
         </div>
         <p className="text-[11px] text-slate-600 leading-relaxed">
-          {activeTab === 'siswa' && 'Mendukung data siswa untuk rombel kelas 7A s/d 9H. Sistem akan memverifikasi duplikasi NIS dan kelas rombel.'}
+          {activeTab === 'siswa' && 'Klik "Unduh Template" untuk otomatis mengunduh daftar siswa yang sudah ada beserta kolom Agama yang siap diisi. Saat diunggah kembali, siswa lama otomatis diperbarui tanpa menghapus nilai/absensi, dan rombel siswa otomatis tersambung ke Guru Agama (PAI, PAKP, PAKK, PAH)!'}
           {activeTab === 'guru' && 'Format baru mencakup NIP dan kolom Wali Kelas. Ketika guru diimpor dan ditugaskan di kolom Wali Kelas (misal 7A), nama guru otomatis muncul sebagai Wali Kelas di menu Data Master Kelas!'}
           {activeTab === 'wali_kelas' && 'Import khusus data penugasan Wali Kelas: format baris mencakup Username, Password, Kelas ID (7A–9H), dan Tahun Ajaran. Sistem otomatis menghubungkan akun guru dengan rombel binaan, mengaktifkan hak akses Wali Kelas, dan memisahkan portal login masuk Guru Mapel vs Wali Kelas.'}
           {activeTab === 'bk_assignment' && 'Import khusus pembagian siswa & rombel binaan Guru BK (format: Nama Siswa, Kelas, Guru BK). Mengalokasikan tanggung jawab bimbingan secara fleksibel (per rombel misal 7A–7F ke Guru A, atau per nama siswa). Laporan pelanggaran siswa langsung terhubung ke akun Guru BK terkait!'}
@@ -580,7 +582,8 @@ export const ExcelImportView: React.FC = () => {
                     )}
                   </div>
                   <div className="font-mono text-[11px] text-slate-800 break-words">
-                    {activeTab === 'siswa' && `${item.data.nis} - ${item.data.name} (Kelas ${item.data.classId})`}
+                    {activeTab === 'siswa' &&
+                      `${item.data.nis} - ${item.data.name} (Kelas ${item.data.classId} · ${item.data.religion || 'Agama belum diisi'})${item.data.isUpdate ? ' [Perbarui]' : ' [Baru]'}`}
                     {activeTab === 'guru' &&
                       `${item.data.name} (${item.data.username}) · ${item.data.role}${item.data.classId ? ` [Wali ${item.data.classId}]` : ''}`}
                     {activeTab === 'wali_kelas' &&
@@ -598,7 +601,9 @@ export const ExcelImportView: React.FC = () => {
                   </div>
                   <div className="text-[11px]">
                     {item.isValid ? (
-                      <span className="text-slate-400 italic">Siap diimpor</span>
+                      <span className="text-slate-400 italic">
+                        {activeTab === 'siswa' && item.data.isUpdate ? 'Memperbarui data siswa lama (ID & nilai tetap aman)' : 'Siap diimpor'}
+                      </span>
                     ) : (
                       <span className="text-rose-600 font-medium">{item.errors.join('; ')}</span>
                     )}
@@ -643,7 +648,12 @@ export const ExcelImportView: React.FC = () => {
                       <td className="py-2 px-3 font-mono text-slate-800">
                         {activeTab === 'siswa' && (
                           <span>
-                            {item.data.nis} - {item.data.name} (Kelas {item.data.classId})
+                            {item.data.nis} - {item.data.name} (Kelas {item.data.classId} · Agama: <strong>{item.data.religion || '-'}</strong>)
+                            {item.data.isUpdate && (
+                              <span className="ml-1.5 text-[10px] font-sans font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                Update
+                              </span>
+                            )}
                           </span>
                         )}
                         {activeTab === 'guru' && (

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import {
   Student,
+  StudentReligion,
   Teacher,
   ClassRoom,
   Subject,
@@ -87,7 +88,8 @@ interface SchoolContextType {
   deleteStudentsByGrade: (grade: string) => number;
   deleteAllStudents: () => void;
   resetDefaultStudents: () => void;
-  importStudentsBatch: (newStudents: Partial<Student>[]) => { added: number; skipped: number };
+  updateStudentsReligionBatch: (ids: string[], religion: StudentReligion) => void;
+  importStudentsBatch: (newStudents: Partial<Student>[]) => { added: number; updated: number; skipped: number };
 
   teachers: Teacher[];
   addTeacher: (teacher: Omit<Teacher, 'id'>) => Teacher;
@@ -871,39 +873,95 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     logAction('Reset Siswa Default', 'Master', `Memulihkan kembali 708 data siswa awal sistem.`);
   };
 
+  const updateStudentsReligionBatch = (ids: string[], religion: StudentReligion) => {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return;
+    setStudents((prev) =>
+      prev.map((s) => (idSet.has(s.id) ? { ...s, religion } : s))
+    );
+    logAction(
+      'Atur Agama Siswa Massal',
+      'Master',
+      `Mengatur agama menjadi ${religion} untuk ${idSet.size} siswa terpilih.`
+    );
+  };
+
   const importStudentsBatch = (newStudents: Partial<Student>[]) => {
     let added = 0;
-    const existingIds = new Set(students.map((s) => s.id));
+    let updated = 0;
+
+    const existingById = new Map<string, Student>();
+    const existingByNis = new Map<string, Student>();
+    students.forEach((s) => {
+      existingById.set(s.id.toLowerCase(), s);
+      if (s.nis) existingByNis.set(s.nis.toLowerCase(), s);
+    });
+
+    const updatesMap = new Map<string, Partial<Student>>();
     const toAdd: Student[] = [];
+    const batchAddedIds = new Set<string>();
 
     newStudents.forEach((st) => {
-      if (st.id && !existingIds.has(st.id) && st.name && st.nis && st.classId) {
-        toAdd.push({
-          id: st.id,
-          nis: st.nis,
-          nisn: st.nisn || '-',
-          name: st.name,
-          classId: st.classId,
-          gender: st.gender || 'L',
-          status: 'Aktif',
+      const cleanId = (st.id || '').trim();
+      const cleanNis = (st.nis || '').trim();
+      const matchedExisting =
+        (cleanId && existingById.get(cleanId.toLowerCase())) ||
+        (cleanNis && existingByNis.get(cleanNis.toLowerCase())) ||
+        undefined;
+
+      if (matchedExisting) {
+        updatesMap.set(matchedExisting.id, {
+          nis: cleanNis || matchedExisting.nis,
+          nisn: st.nisn && st.nisn !== '-' ? st.nisn : matchedExisting.nisn,
+          name: st.name?.trim() || matchedExisting.name,
+          classId: st.classId?.trim().toUpperCase() || matchedExisting.classId,
+          gender: st.gender || matchedExisting.gender,
+          religion: st.religion ?? matchedExisting.religion,
+          status: st.status || matchedExisting.status,
         });
-        existingIds.add(st.id);
+        updated++;
+      } else if (cleanId && !batchAddedIds.has(cleanId.toLowerCase()) && st.name && cleanNis && st.classId) {
+        toAdd.push({
+          id: cleanId,
+          nis: cleanNis,
+          nisn: st.nisn || '-',
+          name: st.name.trim(),
+          classId: st.classId.trim().toUpperCase(),
+          gender: st.gender || 'L',
+          religion: st.religion,
+          status: st.status || 'Aktif',
+        });
+        batchAddedIds.add(cleanId.toLowerCase());
         added++;
       }
     });
 
-    if (toAdd.length > 0) {
-      setStudents((prev) => [...prev, ...toAdd]);
+    if (toAdd.length > 0 || updatesMap.size > 0) {
+      setStudents((prev) => {
+        const merged = prev.map((s) => {
+          const patch = updatesMap.get(s.id);
+          return patch ? { ...s, ...patch } : s;
+        });
+        return [...merged, ...toAdd];
+      });
 
       // Automatically register any new class IDs encountered during import
-      const referencedClasses = Array.from(new Set(toAdd.map((s) => s.classId)));
+      const referencedClasses = Array.from(
+        new Set([
+          ...toAdd.map((s) => s.classId),
+          ...Array.from(updatesMap.values())
+            .map((u) => u.classId)
+            .filter((cid): cid is string => Boolean(cid)),
+        ])
+      );
       setClasses((prev) => {
         const existingClassMap = new Set(prev.map((c) => c.classId));
         const missingClasses: ClassRoom[] = referencedClasses
           .filter((cid) => !existingClassMap.has(cid))
           .map((cid) => {
             const gradeChar = cid.charAt(0);
-            const gradeLevel: '7' | '8' | '9' = gradeChar === '7' || gradeChar === '8' || gradeChar === '9' ? gradeChar : '7';
+            const gradeLevel: '7' | '8' | '9' =
+              gradeChar === '7' || gradeChar === '8' || gradeChar === '9' ? gradeChar : '7';
             return {
               classId: cid,
               name: `Kelas ${cid}`,
@@ -916,9 +974,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return [...prev, ...missingClasses];
       });
 
-      logAction('Import Siswa Excel Massal', 'Import', `Berhasil mengimpor ${added} data siswa baru.`);
+      logAction(
+        'Import Siswa Excel Massal',
+        'Import',
+        `Berhasil memproses data siswa Excel: ${added} siswa baru ditambahkan, ${updated} siswa diperbarui (termasuk data agama).`
+      );
     }
-    return { added, skipped: newStudents.length - added };
+    return { added, updated, skipped: Math.max(0, newStudents.length - added - updated) };
   };
 
   // Teacher methods
@@ -3632,6 +3694,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteStudentsByGrade,
         deleteAllStudents,
         resetDefaultStudents,
+        updateStudentsReligionBatch,
         importStudentsBatch,
         teachers,
         addTeacher,

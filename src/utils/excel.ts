@@ -14,6 +14,7 @@ import {
 } from '../types';
 import { CLASS_IDS } from './storage';
 import { normalizePersonName, getIndonesianDayName } from './teacherScheduleHelper';
+import { normalizeStudentReligion } from './religionHelper';
 import {
   getBellSlotsForDay,
   getBellSlotByLabel,
@@ -61,32 +62,67 @@ export function generateWaliKelasTemplate() {
 }
 
 /**
- * Generates Template_Import_Siswa.xlsx
+ * Generates Template_Import_Siswa.xlsx with Agama column.
+ * If existingStudents is provided and non-empty, exports all existing students
+ * so the Admin can directly fill in the Agama column and re-upload to update them.
  */
-export function generateStudentTemplate() {
-  const headers = ['No', 'ID', 'NIS', 'NISN', 'Nama', 'Kelas'];
-  const sampleData = [
-    [1, 'STD001', '24001', '0081234567', 'Ahmad Rizky Pratama', '7A'],
-    [2, 'STD002', '24002', '0081234568', 'Anindya Putri Kirana', '7A'],
-    [3, 'STD003', '24003', '0081234569', 'Bagus Prasetyo', '7A'],
-    [4, 'STD004', '24004', '0081234570', 'Cantika Dewi Lestari', '7B'],
-    [5, 'STD005', '24005', '0081234571', 'Daffa Arya Nugraha', '7B'],
-  ];
+export function generateStudentTemplate(existingStudents?: Student[]) {
+  const headers = ['No', 'ID', 'NIS', 'NISN', 'Nama', 'Kelas', 'Jenis Kelamin', 'Agama'];
 
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleData]);
-  // set column widths
+  const rows: (string | number)[][] =
+    Array.isArray(existingStudents) && existingStudents.length > 0
+      ? [...existingStudents]
+          .sort((a, b) => a.classId.localeCompare(b.classId, undefined, { numeric: true }) || a.name.localeCompare(b.name))
+          .map((s, idx) => [
+            idx + 1,
+            s.id,
+            s.nis,
+            s.nisn || '-',
+            s.name,
+            s.classId,
+            s.gender || 'L',
+            s.religion || '',
+          ])
+      : [
+          [1, 'STD001', '24001', '0081234567', 'Ahmad Rizky Pratama', '7A', 'L', 'Islam'],
+          [2, 'STD002', '24002', '0081234568', 'Anindya Putri Kirana', '7A', 'P', 'Kristen'],
+          [3, 'STD003', '24003', '0081234569', 'I Made Bagus Prasetyo', '7A', 'L', 'Hindu'],
+          [4, 'STD004', '24004', '0081234570', 'Maria Cantika Lestari', '7B', 'P', 'Katolik'],
+          [5, 'STD005', '24005', '0081234571', 'Daffa Arya Nugraha', '7B', 'L', 'Islam'],
+          [6, 'STD006', '24006', '0081234572', 'Ni Luh Ayu Kartika', '8A', 'P', 'Hindu'],
+        ];
+
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws['!cols'] = [
     { wch: 6 },
     { wch: 12 },
+    { wch: 12 },
+    { wch: 15 },
+    { wch: 30 },
     { wch: 10 },
+    { wch: 15 },
     { wch: 14 },
-    { wch: 28 },
-    { wch: 10 },
   ];
+
+  const guideWs = XLSX.utils.aoa_to_sheet([
+    ['Nilai Agama Valid', 'Kode Mapel Otomatis', 'Keterangan'],
+    ['Islam', 'PAI', 'Siswa otomatis masuk ke rombel Guru Agama Islam (PAI)'],
+    ['Kristen', 'PAKP', 'Siswa otomatis masuk ke rombel Guru Agama Kristen Protestan (PAKP)'],
+    ['Katolik', 'PAKK', 'Siswa otomatis masuk ke rombel Guru Agama Katolik (PAKK)'],
+    ['Hindu', 'PAH', 'Siswa otomatis masuk ke rombel Guru Agama Hindu (PAH)'],
+    ['Buddha', 'PAB', 'Siswa otomatis masuk ke rombel Guru Agama Buddha (PAB)'],
+    ['Konghucu', 'PAKH', 'Siswa otomatis masuk ke rombel Guru Agama Konghucu (PAKH)'],
+  ]);
+  guideWs['!cols'] = [{ wch: 18 }, { wch: 22 }, { wch: 62 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Data Siswa');
-  downloadWorkbook(wb, 'Template_Import_Siswa.xlsx');
+  XLSX.utils.book_append_sheet(wb, guideWs, 'Panduan Agama');
+  const filename =
+    Array.isArray(existingStudents) && existingStudents.length > 0
+      ? 'Template_Update_Agama_Siswa.xlsx'
+      : 'Template_Import_Siswa.xlsx';
+  downloadWorkbook(wb, filename);
 }
 
 /**
@@ -396,46 +432,89 @@ export interface ValidationSummary<T> {
 }
 
 /**
- * Validates Student rows against constraints and current database
+ * Validates Student rows against constraints and current database.
+ * Supports Smart Upsert: rows matching existing ID or NIS are marked valid for update
+ * (so Admin can re-upload the student sheet with the Agama column filled in seamlessly).
  */
 export function validateStudentsImport(
   rawRows: any[],
   existingStudents: Student[],
   availableClasses: string[]
-): ValidationSummary<Partial<Student>> {
-  const seenIds = new Set<string>(existingStudents.map((s) => s.id.toLowerCase()));
-  const seenNis = new Set<string>(existingStudents.map((s) => s.nis.toLowerCase()));
+): ValidationSummary<Partial<Student> & { isUpdate?: boolean }> {
+  const existingById = new Map<string, Student>();
+  const existingByNis = new Map<string, Student>();
+  existingStudents.forEach((s) => {
+    existingById.set(s.id.toLowerCase(), s);
+    if (s.nis) existingByNis.set(s.nis.toLowerCase(), s);
+  });
+
   const batchIds = new Set<string>();
   const batchNis = new Set<string>();
 
-  const items: ValidationItemResult<Partial<Student>>[] = [];
+  const items: ValidationItemResult<Partial<Student> & { isUpdate?: boolean }>[] = [];
   let validCount = 0;
   let invalidCount = 0;
   let dupCount = 0;
 
   rawRows.forEach((row, idx) => {
     const rowNum = idx + 2; // header is row 1
-    const id = String(row['ID'] || row['id'] || '').trim();
-    const nis = String(row['NIS'] || row['nis'] || '').trim();
-    const nisn = String(row['NISN'] || row['nisn'] || '').trim();
-    const name = String(row['Nama'] || row['nama'] || row['Name'] || '').trim();
-    const classId = String(row['Kelas'] || row['kelas'] || row['Class'] || '').trim().toUpperCase();
+    const rawId = findFieldValue(row, ['ID', 'ID Siswa', 'id_siswa']);
+    const rawNis = findFieldValue(row, ['NIS', 'No Induk']);
+    const rawNisn = findFieldValue(row, ['NISN']);
+    const rawName = findFieldValue(row, ['Nama', 'Nama Siswa', 'Nama Lengkap', 'Name']);
+    const rawClass = findFieldValue(row, ['Kelas', 'Rombel', 'Class', 'Kelas ID']);
+    const rawGender = findFieldValue(row, ['Jenis Kelamin', 'L/P', 'JK', 'Gender', 'Kelamin']);
+    const rawAgama = findFieldValue(row, ['Agama', 'Religion', 'Keyakinan', 'Mapel Agama']);
+
+    const id = String(rawId ?? '').trim();
+    const nis = String(rawNis ?? '').trim();
+    const nisn = String(rawNisn ?? '').trim();
+    const name = String(rawName ?? '').trim();
+    const classId = String(rawClass ?? '').trim().toUpperCase();
+    const genderStr = String(rawGender ?? '').trim().toUpperCase();
+    const agamaRawStr = String(rawAgama ?? '').trim();
 
     const errors: string[] = [];
     let isDuplicate = false;
 
-    if (!id) errors.push('ID siswa wajib diisi');
-    if (!nis) errors.push('NIS wajib diisi');
-    if (!name) errors.push('Nama siswa wajib diisi');
-    if (!classId) errors.push('Kelas wajib diisi');
-    else if (availableClasses.length > 0 && !availableClasses.includes(classId)) {
+    const matchedExisting =
+      (id && existingById.get(id.toLowerCase())) ||
+      (nis && existingByNis.get(nis.toLowerCase())) ||
+      undefined;
+
+    const effectiveId = id || matchedExisting?.id || (nis ? `STD_${nis}` : '');
+
+    if (!effectiveId) errors.push('ID atau NIS siswa wajib diisi');
+    if (!nis && !matchedExisting?.nis) errors.push('NIS wajib diisi');
+    if (!name && !matchedExisting?.name) errors.push('Nama siswa wajib diisi');
+    if (!classId && !matchedExisting?.classId) errors.push('Kelas wajib diisi');
+    else if (classId && availableClasses.length > 0 && !availableClasses.includes(classId)) {
       errors.push(`Kelas '${classId}' belum terdaftar di master kelas (Tersedia: ${availableClasses.join(', ')})`);
     }
 
-    if (id) {
-      const lowerId = id.toLowerCase();
-      if (seenIds.has(lowerId) || batchIds.has(lowerId)) {
-        errors.push(`ID '${id}' sudah terdaftar (duplikasi)`);
+    // Parse & validate Agama column when provided
+    const parsedReligion = agamaRawStr ? normalizeStudentReligion(agamaRawStr) : undefined;
+    if (agamaRawStr && !parsedReligion) {
+      errors.push(
+        `Agama '${agamaRawStr}' tidak dikenali. Gunakan: Islam, Kristen, Katolik, Hindu, Buddha, atau Konghucu.`
+      );
+    }
+
+    // Parse Jenis Kelamin cleanly
+    let parsedGender: 'L' | 'P' | undefined;
+    if (genderStr) {
+      if (genderStr.startsWith('P') || genderStr.includes('WANITA') || genderStr.includes('PEREMPUAN')) {
+        parsedGender = 'P';
+      } else if (genderStr.startsWith('L') || genderStr.includes('PRIA') || genderStr.includes('LAKI')) {
+        parsedGender = 'L';
+      }
+    }
+
+    // Detect duplicates strictly within the SAME uploaded Excel file
+    if (effectiveId) {
+      const lowerId = effectiveId.toLowerCase();
+      if (batchIds.has(lowerId)) {
+        errors.push(`ID '${effectiveId}' duplikat di dalam file Excel ini`);
         isDuplicate = true;
       } else {
         batchIds.add(lowerId);
@@ -444,8 +523,8 @@ export function validateStudentsImport(
 
     if (nis) {
       const lowerNis = nis.toLowerCase();
-      if (seenNis.has(lowerNis) || batchNis.has(lowerNis)) {
-        errors.push(`NIS '${nis}' sudah terdaftar (duplikasi)`);
+      if (batchNis.has(lowerNis)) {
+        errors.push(`NIS '${nis}' duplikat di dalam file Excel ini`);
         isDuplicate = true;
       } else {
         batchNis.add(lowerNis);
@@ -460,13 +539,15 @@ export function validateStudentsImport(
     items.push({
       rowNumber: rowNum,
       data: {
-        id,
-        nis,
-        nisn: nisn || '-',
-        name,
-        classId,
-        gender: 'L',
-        status: 'Aktif',
+        id: effectiveId,
+        nis: nis || matchedExisting?.nis || '',
+        nisn: nisn || matchedExisting?.nisn || '-',
+        name: name || matchedExisting?.name || '',
+        classId: classId || matchedExisting?.classId || '',
+        gender: parsedGender || matchedExisting?.gender || 'L',
+        religion: parsedReligion ?? matchedExisting?.religion,
+        status: matchedExisting?.status || 'Aktif',
+        isUpdate: Boolean(matchedExisting),
       },
       isValid,
       errors,

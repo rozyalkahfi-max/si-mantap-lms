@@ -12,12 +12,19 @@ import {
   RotateCcw,
   CheckCircle2,
   Filter,
+  Download,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
 import { DataTable, ColumnDef } from '../common/DataTable';
-import { Student } from '../../types';
+import { Student, StudentReligion } from '../../types';
 import { resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import { generateStudentTemplate } from '../../utils/excel';
+import {
+  STUDENT_RELIGIONS,
+  getReligionBadgeClasses,
+  normalizeStudentReligion,
+} from '../../utils/religionHelper';
 
 export const StudentMasterView: React.FC = () => {
   const {
@@ -27,6 +34,7 @@ export const StudentMasterView: React.FC = () => {
     settings,
     addStudent,
     updateStudent,
+    updateStudentsReligionBatch,
     deleteStudent,
     deleteStudentsBatch,
     deleteStudentsByGrade,
@@ -55,6 +63,8 @@ export const StudentMasterView: React.FC = () => {
 
   const [selectedClass, setSelectedClass] = useState<string>('ALL');
   const [selectedGrade, setSelectedGrade] = useState<string>('ALL');
+  const [selectedReligion, setSelectedReligion] = useState<'ALL' | 'UNSET' | StudentReligion>('ALL');
+  const [bulkReligion, setBulkReligion] = useState<StudentReligion>('Islam');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -86,10 +96,11 @@ export const StudentMasterView: React.FC = () => {
     name: '',
     classId: isWalas ? walasClassId : '7A',
     gender: 'L' as 'L' | 'P',
+    religion: '' as '' | StudentReligion,
     status: 'Aktif' as 'Aktif' | 'Mutasi' | 'Lulus' | 'Nonaktif',
   });
 
-  // Filter students by selected Class & Grade (or strictly walasClassId for Wali Kelas)
+  // Filter students by selected Class, Grade & Religion (or strictly walasClassId for Wali Kelas)
   const filteredStudents = useMemo(() => {
     if (isWalas) {
       return students.filter((s) => s.classId === walasClassId);
@@ -97,14 +108,50 @@ export const StudentMasterView: React.FC = () => {
     return students.filter((s) => {
       if (selectedClass !== 'ALL' && s.classId !== selectedClass) return false;
       if (selectedGrade !== 'ALL' && !s.classId.startsWith(selectedGrade)) return false;
+      if (selectedReligion !== 'ALL') {
+        const normRel = normalizeStudentReligion(s.religion);
+        if (selectedReligion === 'UNSET') {
+          if (normRel) return false;
+        } else if (normRel !== selectedReligion) {
+          return false;
+        }
+      }
       return true;
     });
-  }, [students, isWalas, walasClassId, selectedClass, selectedGrade]);
+  }, [students, isWalas, walasClassId, selectedClass, selectedGrade, selectedReligion]);
 
-  // Statistics per grade
+  // Statistics per grade & religion
   const grade7Count = useMemo(() => students.filter((s) => s.classId.startsWith('7')).length, [students]);
   const grade8Count = useMemo(() => students.filter((s) => s.classId.startsWith('8')).length, [students]);
   const grade9Count = useMemo(() => students.filter((s) => s.classId.startsWith('9')).length, [students]);
+
+  const religionStats = useMemo(() => {
+    const counts: Record<StudentReligion, number> = {
+      Islam: 0,
+      Kristen: 0,
+      Katolik: 0,
+      Hindu: 0,
+      Buddha: 0,
+      Konghucu: 0,
+    };
+    let unset = 0;
+    students.forEach((s) => {
+      const norm = normalizeStudentReligion(s.religion);
+      if (norm) counts[norm] += 1;
+      else unset += 1;
+    });
+    return { counts, unset };
+  }, [students]);
+
+  const handleApplyBulkReligion = () => {
+    const ids = Array.from(selectedStudentIds);
+    if (ids.length === 0) return;
+    const updatedCount = updateStudentsReligionBatch(ids, bulkReligion);
+    setSelectedStudentIds(new Set());
+    showNotify(
+      `Agama ${bulkReligion} berhasil diterapkan untuk ${updatedCount} siswa terpilih. Rombel guru mapel agama otomatis diperbarui.`
+    );
+  };
 
   // Toggle selection for one student
   const toggleSelectStudent = (id: string) => {
@@ -264,6 +311,7 @@ export const StudentMasterView: React.FC = () => {
       name: '',
       classId: classes[0]?.classId || '7A',
       gender: 'L',
+      religion: '',
       status: 'Aktif',
     });
     setIsModalOpen(true);
@@ -278,6 +326,7 @@ export const StudentMasterView: React.FC = () => {
       name: student.name,
       classId: student.classId,
       gender: student.gender,
+      religion: normalizeStudentReligion(student.religion) || '',
       status: student.status,
     });
     setIsModalOpen(true);
@@ -290,12 +339,22 @@ export const StudentMasterView: React.FC = () => {
       return;
     }
 
+    const payload = {
+      nis: formData.nis.trim(),
+      nisn: formData.nisn.trim(),
+      name: formData.name.trim(),
+      classId: formData.classId,
+      gender: formData.gender,
+      religion: formData.religion ? (formData.religion as StudentReligion) : undefined,
+      status: formData.status,
+    };
+
     if (editingStudent) {
-      updateStudent(editingStudent.id, formData);
-      showNotify(`Data siswa ${formData.name} berhasil diperbarui.`);
+      updateStudent(editingStudent.id, payload);
+      showNotify(`Data siswa ${payload.name} berhasil diperbarui.`);
     } else {
-      addStudent(formData);
-      showNotify(`Siswa baru ${formData.name} berhasil ditambahkan.`);
+      addStudent(payload);
+      showNotify(`Siswa baru ${payload.name} berhasil ditambahkan.`);
     }
     setIsModalOpen(false);
   };
@@ -351,6 +410,29 @@ export const StudentMasterView: React.FC = () => {
             {s.classId}
           </span>
         ),
+      },
+      {
+        key: 'religion',
+        header: 'Agama',
+        sortable: true,
+        align: 'center',
+        width: '105px',
+        render: (s) => {
+          const norm = normalizeStudentReligion(s.religion);
+          return norm ? (
+            <span
+              className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded border ${getReligionBadgeClasses(
+                norm
+              )}`}
+            >
+              {norm}
+            </span>
+          ) : (
+            <span className="inline-block text-[10px] italic text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-dashed border-slate-200">
+              Belum Diisi
+            </span>
+          );
+        },
       },
       {
         key: 'status',
@@ -429,7 +511,23 @@ export const StudentMasterView: React.FC = () => {
         </div>
 
         {!isWalas && (
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                generateStudentTemplate(students);
+                showNotify(
+                  students.length > 0
+                    ? `Template Excel berisi ${students.length} siswa berhasil diunduh. Isi kolom Agama lalu unggah kembali lewat menu Import Excel Massal.`
+                    : 'Template Master Siswa (dengan kolom Agama) berhasil diunduh.'
+                );
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              title="Unduh template Excel Master Siswa lengkap dengan kolom Agama (siap diisi & diunggah ulang tanpa menghapus data lama)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Template Agama (Excel)</span>
+            </button>
+
             <button
               onClick={handleResetDefault}
               className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
@@ -557,13 +655,39 @@ export const StudentMasterView: React.FC = () => {
             {selectedStudentIds.size > 0 && (
               <div className="p-3 bg-blue-900 text-white rounded-lg flex flex-wrap items-center justify-between gap-3 shadow-md animate-in fade-in">
                 <div className="flex items-center gap-2 text-xs">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>
                     <strong className="font-bold text-white font-mono text-sm">{selectedStudentIds.size}</strong> siswa sedang ditandai.
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Bulk Religion Assignment */}
+                  <div className="flex items-center gap-1.5 bg-blue-950/80 border border-blue-700/80 rounded-md px-2 py-1">
+                    <span className="text-[11px] font-semibold text-blue-200 whitespace-nowrap">
+                      Atur Agama:
+                    </span>
+                    <select
+                      value={bulkReligion}
+                      onChange={(e) => setBulkReligion(e.target.value as StudentReligion)}
+                      className="bg-slate-900 border border-blue-600 text-white rounded px-2 py-1 text-xs font-semibold focus:outline-none"
+                    >
+                      {STUDENT_RELIGIONS.map((rel) => (
+                        <option key={rel} value={rel}>
+                          {rel}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleApplyBulkReligion}
+                      className="flex items-center gap-1 px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Terapkan</span>
+                    </button>
+                  </div>
+
                   <button
                     onClick={handleClearSelection}
                     className="px-3 py-1.5 text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
@@ -575,7 +699,7 @@ export const StudentMasterView: React.FC = () => {
                     className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-md text-xs font-bold shadow-xs transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus {selectedStudentIds.size} Siswa Terpilih</span>
+                    <span>Hapus {selectedStudentIds.size} Siswa</span>
                   </button>
                 </div>
               </div>
@@ -584,9 +708,9 @@ export const StudentMasterView: React.FC = () => {
 
           {/* Filter Toolbar */}
           <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-xl border border-slate-200 text-xs">
-            <span className="font-semibold text-slate-600 mr-2 flex items-center gap-1">
+            <span className="font-semibold text-slate-600 mr-1 flex items-center gap-1">
               <Filter className="w-3.5 h-3.5 text-slate-400" />
-              Filter Rombel:
+              Filter:
             </span>
             <select
               value={selectedGrade}
@@ -617,6 +741,20 @@ export const StudentMasterView: React.FC = () => {
                 ))}
             </select>
 
+            <select
+              value={selectedReligion}
+              onChange={(e) => setSelectedReligion(e.target.value as 'ALL' | 'UNSET' | StudentReligion)}
+              className="bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600 font-medium"
+            >
+              <option value="ALL">Semua Agama</option>
+              {STUDENT_RELIGIONS.map((rel) => (
+                <option key={rel} value={rel}>
+                  Agama {rel} ({religionStats.counts[rel]})
+                </option>
+              ))}
+              <option value="UNSET">Belum Diisi ({religionStats.unset})</option>
+            </select>
+
             <span className="text-xs text-slate-400 ml-auto font-mono tabular-nums">
               Ditemukan {filteredStudents.length} siswa
             </span>
@@ -628,8 +766,8 @@ export const StudentMasterView: React.FC = () => {
       <DataTable
         data={filteredStudents}
         columns={columns}
-        searchPlaceholder="Cari berdasarkan nama siswa, NIS, atau NISN..."
-        searchKeys={['name', 'nis', 'nisn', 'id', 'classId']}
+        searchPlaceholder="Cari berdasarkan nama siswa, NIS, NISN, kelas, atau agama..."
+        searchKeys={['name', 'nis', 'nisn', 'id', 'classId', 'religion']}
         exportFilename={`Data_Siswa_${selectedClass}_${Date.now()}`}
         sheetName="Data Siswa"
       />
@@ -771,18 +909,38 @@ export const StudentMasterView: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Status Keaktifan</label>
-                <select
-                  value={formData.status}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white text-slate-900"
-                >
-                  <option value="Aktif">Aktif</option>
-                  <option value="Mutasi">Mutasi Keluar</option>
-                  <option value="Lulus">Lulus</option>
-                  <option value="Nonaktif">Nonaktif</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Agama</label>
+                  <select
+                    value={formData.religion}
+                    onChange={(e) =>
+                      setFormData({ ...formData, religion: e.target.value as '' | StudentReligion })
+                    }
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white font-medium text-slate-900"
+                  >
+                    <option value="">— Belum Diisi —</option>
+                    {STUDENT_RELIGIONS.map((rel) => (
+                      <option key={rel} value={rel}>
+                        {rel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Status Keaktifan</label>
+                  <select
+                    value={formData.status}
+                    onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white text-slate-900"
+                  >
+                    <option value="Aktif">Aktif</option>
+                    <option value="Mutasi">Mutasi Keluar</option>
+                    <option value="Lulus">Lulus</option>
+                    <option value="Nonaktif">Nonaktif</option>
+                  </select>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">

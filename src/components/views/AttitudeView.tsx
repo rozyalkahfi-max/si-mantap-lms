@@ -2,7 +2,16 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Sparkles, Plus, X, Info } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useAuth } from '../../context/AuthContext';
-import { getTeacherTaughtClasses, resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import {
+  getTeacherSchedules,
+  getTeacherTaughtClasses,
+  resolveTeacherProfile,
+} from '../../utils/teacherScheduleHelper';
+import {
+  detectTeacherReligion,
+  getEffectiveTeacherClassIds,
+  filterStudentsForSubjectClass,
+} from '../../utils/religionHelper';
 
 export const AttitudeView: React.FC = () => {
   const { students, teachers, classes, schedules, attitudes, saveAttitude } = useSchool();
@@ -10,14 +19,34 @@ export const AttitudeView: React.FC = () => {
 
   const teacherProfile = useMemo(() => resolveTeacherProfile(currentUser, teachers), [currentUser, teachers]);
 
-  const taughtClassIds = useMemo(
-    () => (activeRole === 'guru_mapel' ? getTeacherTaughtClasses(schedules, currentUser, teachers) : []),
+  const teacherSchedules = useMemo(
+    () => (activeRole === 'guru_mapel' ? getTeacherSchedules(schedules, currentUser, teachers) : []),
     [activeRole, schedules, currentUser, teachers]
   );
 
+  const teacherReligion = useMemo(
+    () =>
+      activeRole === 'guru_mapel'
+        ? detectTeacherReligion(teacherProfile.subject || currentUser?.subject, teacherSchedules)
+        : null,
+    [activeRole, teacherProfile.subject, currentUser?.subject, teacherSchedules]
+  );
+
+  const taughtClassIds = useMemo(() => {
+    if (activeRole !== 'guru_mapel') return [];
+    const scheduled = getTeacherTaughtClasses(schedules, currentUser, teachers);
+    return getEffectiveTeacherClassIds({
+      scheduledClassIds: scheduled,
+      teacherReligion,
+      students,
+      classes,
+    });
+  }, [activeRole, schedules, currentUser, teachers, teacherReligion, students, classes]);
+
   const availableClasses = useMemo(() => {
     if (activeRole === 'guru_mapel') {
-      return classes.filter((c) => taughtClassIds.includes(c.classId.toUpperCase()));
+      const set = new Set(taughtClassIds.map((c) => c.toUpperCase()));
+      return classes.filter((c) => set.has(c.classId.toUpperCase()));
     }
     return classes;
   }, [activeRole, classes, taughtClassIds]);
@@ -52,8 +81,31 @@ export const AttitudeView: React.FC = () => {
     }
   }, [activeRole, walasClassId, selectedClass, availableClasses]);
 
-  const classStudents = selectedClass ? students.filter((s) => s.classId === selectedClass) : [];
-  const classAttitudes = selectedClass ? attitudes.filter((a) => a.classId === selectedClass) : [];
+  const classStudents = useMemo(
+    () =>
+      selectedClass
+        ? filterStudentsForSubjectClass(
+            students,
+            selectedClass,
+            activeRole === 'guru_mapel' ? teacherReligion : null
+          )
+        : [],
+    [selectedClass, students, activeRole, teacherReligion]
+  );
+  const classStudentIdSet = useMemo(() => new Set(classStudents.map((s) => s.id)), [classStudents]);
+  const classAttitudes = useMemo(
+    () =>
+      selectedClass
+        ? attitudes.filter(
+            (a) =>
+              a.classId === selectedClass &&
+              (activeRole === 'guru_mapel' && teacherReligion
+                ? classStudentIdSet.has(a.studentId)
+                : true)
+          )
+        : [],
+    [selectedClass, attitudes, activeRole, teacherReligion, classStudentIdSet]
+  );
 
   const [formData, setFormData] = useState({
     studentId: '',
@@ -167,11 +219,17 @@ export const AttitudeView: React.FC = () => {
                 onChange={(e) => setSelectedClass(e.target.value)}
                 className="bg-slate-50 border border-slate-200 rounded px-3 py-1.5 text-xs font-bold text-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-600"
               >
-                {availableClasses.map((c) => (
-                  <option key={c.classId} value={c.classId}>
-                    {c.classId} ({c.studentCount} Siswa)
-                  </option>
-                ))}
+                {availableClasses.map((c) => {
+                  const count =
+                    activeRole === 'guru_mapel' && teacherReligion
+                      ? filterStudentsForSubjectClass(students, c.classId, teacherReligion).length
+                      : c.studentCount;
+                  return (
+                    <option key={c.classId} value={c.classId}>
+                      {c.classId} ({count} Siswa{activeRole === 'guru_mapel' && teacherReligion ? ` ${teacherReligion}` : ''})
+                    </option>
+                  );
+                })}
               </select>
             </>
           )}

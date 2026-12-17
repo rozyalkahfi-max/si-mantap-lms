@@ -27,6 +27,7 @@ import {
 } from '../../utils/scheduleConsolidator';
 import {
   resolveTeacherProfile,
+  getTeacherSchedules,
   getTeacherConsolidatedSchedules,
   normalizePersonName,
 } from '../../utils/teacherScheduleHelper';
@@ -40,6 +41,14 @@ import {
   isKbmJournalSession,
   resolveClassDailyAttendance,
 } from '../../utils/attendancePolicyHelper';
+import {
+  detectTeacherReligion,
+  detectSubjectReligion,
+  getEffectiveTeacherClassIds,
+  filterStudentsForSubjectClass,
+  resolveReligionTeacherSubject,
+  RELIGION_SUBJECT_LABEL,
+} from '../../utils/religionHelper';
 
 const QUICK_VIOLATION_CHIPS = [
   { label: 'Membolos (+15)', text: 'Membolos saat jam pelajaran berlangsung' },
@@ -51,6 +60,8 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
   const {
     schedules,
     students,
+    classes,
+    subjects,
     teachers,
     attendanceSessions,
     violations,
@@ -75,41 +86,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
   // Admin filter state
   const [adminTeacherFilter, setAdminTeacherFilter] = useState<string>('all');
-
-  // Strict isolation: Guru can ONLY see their own schedules from system data
-  const availableConsolidatedSchedules: ConsolidatedScheduleItem[] = useMemo(() => {
-    if (isTeacher) {
-      return getTeacherConsolidatedSchedules(schedules, currentUser, teachers);
-    }
-
-    if (adminTeacherFilter !== 'all') {
-      const filtered = schedules.filter((s) => s.teacherCode.toLowerCase() === adminTeacherFilter.toLowerCase());
-      return consolidateScheduleItems(filtered);
-    }
-    return consolidateScheduleItems(schedules);
-  }, [schedules, isTeacher, currentUser, teachers, adminTeacherFilter]);
-
-  const taughtSubjects = useMemo(() => {
-    const map = new Map<string, { code: string; name: string }>();
-    availableConsolidatedSchedules.forEach((s) => {
-      if (!map.has(s.subjectCode)) {
-        map.set(s.subjectCode, { code: s.subjectCode, name: s.subjectName });
-      }
-    });
-    if (map.size === 0 && teacherMasterSubject) {
-      map.set(teacherMasterSubject, { code: teacherMasterSubject, name: teacherMasterSubject });
-    }
-    return Array.from(map.values());
-  }, [availableConsolidatedSchedules, teacherMasterSubject]);
-
-  const primarySubjectName = useMemo(() => {
-    if (taughtSubjects.length > 0) return taughtSubjects[0].name;
-    return teacherMasterSubject || 'Mata Pelajaran';
-  }, [taughtSubjects, teacherMasterSubject]);
-
-  const taughtClassIds = useMemo(() => {
-    return Array.from(new Set(availableConsolidatedSchedules.map((s) => s.classId))).sort();
-  }, [availableConsolidatedSchedules]);
 
   // Live app clock (ticks every 15s so deadline lock triggers automatically)
   const [now, setNow] = useState<Date>(() => new Date());
@@ -141,6 +117,115 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
   const selectedDayName = useMemo(() => getDayName(selectedDate), [selectedDate]);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
+
+  const teacherRawSchedules = useMemo(
+    () => (isTeacher ? getTeacherSchedules(schedules, currentUser, teachers) : []),
+    [schedules, isTeacher, currentUser, teachers]
+  );
+
+  const teacherReligion = useMemo(
+    () => (isTeacher ? detectTeacherReligion(teacherMasterSubject, teacherRawSchedules) : null),
+    [isTeacher, teacherMasterSubject, teacherRawSchedules]
+  );
+
+  // Strict isolation: Guru can ONLY see their own schedules (+ auto-routed religion rombels for PAH/PAKP/PAKK/PAI)
+  const availableConsolidatedSchedules: ConsolidatedScheduleItem[] = useMemo(() => {
+    if (isTeacher) {
+      const baseSchedules = getTeacherConsolidatedSchedules(schedules, currentUser, teachers);
+      if (!teacherReligion) return baseSchedules;
+
+      const scheduledClassIds = Array.from(new Set(baseSchedules.map((s) => s.classId)));
+      const effectiveClassIds = getEffectiveTeacherClassIds({
+        scheduledClassIds,
+        teacherReligion,
+        students,
+        classes,
+      });
+
+      const existingClassSet = new Set(baseSchedules.map((s) => s.classId.trim().toUpperCase()));
+      const resolvedSub = resolveReligionTeacherSubject(
+        subjects,
+        teacherReligion,
+        teacherMasterSubject
+      );
+      const effectiveDay = (
+        selectedDayName === 'Minggu' ? 'Senin' : selectedDayName
+      ) as ConsolidatedScheduleItem['day'];
+
+      const autoSlots: ConsolidatedScheduleItem[] = effectiveClassIds
+        .filter((cid) => !existingClassSet.has(cid.trim().toUpperCase()))
+        .map((cid) => {
+          const autoId = `AUTO_REL_${teacherReligion.toUpperCase()}_${cid}`;
+          return {
+            id: autoId,
+            day: effectiveDay,
+            period: 1,
+            startTime: '07:00',
+            endTime: '23:59',
+            timeDisplay: '07:00 - 23:59',
+            classId: cid,
+            subjectCode: resolvedSub.code,
+            subjectName: resolvedSub.name,
+            teacherCode: teacherCode || currentUser?.username || 'GURU',
+            teacherName: teacherName || currentUser?.name || 'Guru Agama',
+            academicYear: settings.activeAcademicYear,
+            semester: settings.activeSemester,
+            allScheduleIds: [autoId],
+            periodDisplay: `Rombel Agama ${teacherReligion}`,
+            periodCount: 1,
+            rawPeriods: [1],
+          };
+        });
+
+      return [...baseSchedules, ...autoSlots];
+    }
+
+    if (adminTeacherFilter !== 'all') {
+      const filtered = schedules.filter((s) => s.teacherCode.toLowerCase() === adminTeacherFilter.toLowerCase());
+      return consolidateScheduleItems(filtered);
+    }
+    return consolidateScheduleItems(schedules);
+  }, [
+    schedules,
+    isTeacher,
+    currentUser,
+    teachers,
+    adminTeacherFilter,
+    teacherReligion,
+    students,
+    classes,
+    subjects,
+    teacherMasterSubject,
+    selectedDayName,
+    teacherCode,
+    teacherName,
+    settings.activeAcademicYear,
+    settings.activeSemester,
+  ]);
+
+  const taughtSubjects = useMemo(() => {
+    const map = new Map<string, { code: string; name: string }>();
+    availableConsolidatedSchedules.forEach((s) => {
+      if (!map.has(s.subjectCode)) {
+        map.set(s.subjectCode, { code: s.subjectCode, name: s.subjectName });
+      }
+    });
+    if (map.size === 0 && teacherMasterSubject) {
+      map.set(teacherMasterSubject, { code: teacherMasterSubject, name: teacherMasterSubject });
+    }
+    return Array.from(map.values());
+  }, [availableConsolidatedSchedules, teacherMasterSubject]);
+
+  const primarySubjectName = useMemo(() => {
+    if (taughtSubjects.length > 0) return taughtSubjects[0].name;
+    return teacherMasterSubject || 'Mata Pelajaran';
+  }, [taughtSubjects, teacherMasterSubject]);
+
+  const taughtClassIds = useMemo(() => {
+    return Array.from(new Set(availableConsolidatedSchedules.map((s) => s.classId))).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true })
+    );
+  }, [availableConsolidatedSchedules]);
 
   const filteredConsolidatedSchedules = useMemo(() => {
     return availableConsolidatedSchedules.filter((s) => {
@@ -196,12 +281,17 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
 
   const currentSchedule = availableConsolidatedSchedules.find((s) => s.id === selectedScheduleId);
 
+  const currentSubjectReligion = useMemo(() => {
+    if (!currentSchedule) return teacherReligion;
+    return detectSubjectReligion(currentSchedule.subjectCode, currentSchedule.subjectName) || teacherReligion;
+  }, [currentSchedule, teacherReligion]);
+
   const classStudents = useMemo(() => {
     if (!currentSchedule) return [];
-    return students
-      .filter((s) => s.classId === currentSchedule.classId && s.status === 'Aktif')
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [currentSchedule, students]);
+    return filterStudentsForSubjectClass(students, currentSchedule.classId, currentSubjectReligion, {
+      activeOnly: true,
+    });
+  }, [currentSchedule, students, currentSubjectReligion]);
 
   // Semua Guru Mapel (Jam Ke-1, Ke-2, Ke-3, dst) bebas menandai Tanpa Keterangan (Alpa)
   // untuk siswa yang belum berstatus Sakit/Izin dari Wali Kelas (misal saat Jam Ke-1 dispensasi/kegiatan).
@@ -948,6 +1038,40 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
                         ℹ Belum ada catatan Sakit/Izin dari Wali Kelas {currentSchedule.classId} untuk tanggal ini — seluruh siswa tanpa keterangan otomatis berstatus <strong>Hadir</strong>.
                       </p>
                     )}
+                  </div>
+                </div>
+              )}
+
+              {/* AUTOMATIC RELIGION FILTER BANNER */}
+              {currentSchedule && currentSubjectReligion && (
+                <div
+                  className={`rounded-xl px-4 py-3 border text-xs flex items-start gap-2.5 ${
+                    classStudents.length > 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <ShieldCheck
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      classStudents.length > 0 ? 'text-emerald-600' : 'text-amber-600'
+                    }`}
+                  />
+                  <div>
+                    <strong className="font-bold">
+                      Filter Otomatis {RELIGION_SUBJECT_LABEL[currentSubjectReligion]}
+                    </strong>
+                    <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">
+                      {classStudents.length > 0 ? (
+                        <>
+                          Menampilkan otomatis <strong>{classStudents.length} siswa aktif</strong> beragama{' '}
+                          <strong>{currentSubjectReligion}</strong> pada Kelas <strong>{currentSchedule.classId}</strong>.
+                        </>
+                      ) : (
+                        <>
+                          Belum ada siswa beragama <strong>{currentSubjectReligion}</strong> yang tercatat pada kelas ini. Minta Admin melengkapi kolom <strong>Agama</strong> di Data Master Siswa agar daftar siswa muncul otomatis.
+                        </>
+                      )}
+                    </p>
                   </div>
                 </div>
               )}

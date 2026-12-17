@@ -16,6 +16,14 @@ import { useAuth } from '../../context/AuthContext';
 import { StudentGrade, DailyScoreRecord } from '../../types';
 import { exportOfficialStyledExcel } from '../../utils/officialExcelExport';
 import { getTeacherSchedules, resolveTeacherProfile } from '../../utils/teacherScheduleHelper';
+import {
+  detectTeacherReligion,
+  detectSubjectReligion,
+  getEffectiveTeacherClassIds,
+  filterStudentsForSubjectClass,
+  resolveReligionTeacherSubject,
+  RELIGION_SUBJECT_LABEL,
+} from '../../utils/religionHelper';
 
 export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ initialTab = 'per_date' }) => {
   const {
@@ -35,29 +43,54 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
   // Restrict classes and subjects for Guru Mapel strictly to what they actually teach in system schedules
   const isAdminOrKepsek = activeRole === 'admin_operator' || activeRole === 'kepala_sekolah';
   const isTeacher = !isAdminOrKepsek;
-  const teacherSchedules = React.useMemo(() => {
-    if (!isTeacher) return schedules;
-    return getTeacherSchedules(schedules, currentUser, teachers);
-  }, [schedules, isTeacher, currentUser, teachers]);
-
-  const availableClasses = React.useMemo(() => {
-    if (!isTeacher) return classes;
-    const taughtClassIds = Array.from(new Set(teacherSchedules.map((s) => s.classId)));
-    const filtered = classes.filter((c) => taughtClassIds.includes(c.classId));
-    return filtered;
-  }, [classes, isTeacher, teacherSchedules]);
-
-  const availableSubjects = React.useMemo(() => {
-    if (!isTeacher) return subjects;
-    const taughtSubjectCodes = Array.from(new Set(teacherSchedules.map((s) => s.subjectCode)));
-    const filtered = subjects.filter((s) => taughtSubjectCodes.includes(s.code));
-    return filtered;
-  }, [subjects, isTeacher, teacherSchedules]);
 
   const teacherProfile = React.useMemo(
     () => resolveTeacherProfile(currentUser, teachers),
     [currentUser, teachers]
   );
+
+  const teacherSchedules = React.useMemo(() => {
+    if (!isTeacher) return schedules;
+    return getTeacherSchedules(schedules, currentUser, teachers);
+  }, [schedules, isTeacher, currentUser, teachers]);
+
+  const teacherReligion = React.useMemo(
+    () =>
+      isTeacher
+        ? detectTeacherReligion(teacherProfile.subject || currentUser?.subject, teacherSchedules)
+        : null,
+    [isTeacher, teacherProfile.subject, currentUser?.subject, teacherSchedules]
+  );
+
+  const availableClasses = React.useMemo(() => {
+    if (!isTeacher) return classes;
+    const scheduledClassIds = Array.from(new Set(teacherSchedules.map((s) => s.classId)));
+    const effectiveIds = getEffectiveTeacherClassIds({
+      scheduledClassIds,
+      teacherReligion,
+      students,
+      classes,
+    });
+    const effectiveSet = new Set(effectiveIds.map((c) => c.toUpperCase()));
+    return classes.filter((c) => effectiveSet.has(c.classId.toUpperCase()));
+  }, [classes, isTeacher, teacherSchedules, teacherReligion, students]);
+
+  const availableSubjects = React.useMemo(() => {
+    if (!isTeacher) return subjects;
+    const taughtSubjectCodes = Array.from(new Set(teacherSchedules.map((s) => s.subjectCode)));
+    const filtered = subjects.filter((s) => taughtSubjectCodes.includes(s.code));
+    if (teacherReligion) {
+      const religionSub = resolveReligionTeacherSubject(
+        subjects,
+        teacherReligion,
+        teacherProfile.subject || currentUser?.subject
+      );
+      if (!filtered.some((s) => s.code === religionSub.code)) {
+        return [...filtered, religionSub];
+      }
+    }
+    return filtered;
+  }, [subjects, isTeacher, teacherSchedules, teacherReligion, teacherProfile.subject, currentUser?.subject]);
 
   const [activeTab, setActiveTab] = useState<'per_date' | 'rekap'>(initialTab);
   useEffect(() => {
@@ -117,8 +150,21 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
     pas: number;
   }>>({});
 
-  const classStudents = students.filter((s) => s.classId === selectedClass);
-  const currentSubject = subjects.find((s) => s.code === selectedSubjectCode);
+  const currentSubject =
+    availableSubjects.find((s) => s.code === selectedSubjectCode) ||
+    subjects.find((s) => s.code === selectedSubjectCode);
+  const activeSubjectReligion = React.useMemo(
+    () =>
+      detectSubjectReligion(
+        currentSubject?.code || selectedSubjectCode,
+        currentSubject?.name || (isTeacher ? teacherProfile.subject : undefined)
+      ),
+    [currentSubject, selectedSubjectCode, isTeacher, teacherProfile.subject]
+  );
+  const classStudents = React.useMemo(
+    () => filterStudentsForSubjectClass(students, selectedClass, activeSubjectReligion),
+    [students, selectedClass, activeSubjectReligion]
+  );
   const kkm = 75; // Standar ketuntasan SMP
 
   const assessmentLabels: Record<AssessmentType, string> = {
@@ -155,7 +201,7 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
 
     setDateScores(scoresMap);
     setSaveSuccess(false);
-  }, [selectedClass, selectedSubjectCode, selectedDate, assessmentType, dailyScores]);
+  }, [selectedClass, selectedSubjectCode, selectedDate, assessmentType, dailyScores, classStudents]);
 
   // Sync cumulative rekap scores from stored grades
   useEffect(() => {
@@ -179,7 +225,7 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
       }
     });
     setRekapScores(map);
-  }, [selectedClass, selectedSubjectCode, grades]);
+  }, [selectedClass, selectedSubjectCode, grades, classStudents]);
 
   const handleDateScoreChange = (studentId: string, val: string | number) => {
     const num = Math.min(100, Math.max(0, Number(val) || 0));
@@ -397,11 +443,16 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
               onChange={(e) => setSelectedClass(e.target.value)}
               className="bg-slate-50 border border-slate-200 rounded px-3 py-1.5 text-xs font-bold text-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-600"
             >
-              {availableClasses.map((c) => (
-                <option key={c.classId} value={c.classId}>
-                  {c.classId} ({c.studentCount} Siswa)
-                </option>
-              ))}
+              {availableClasses.map((c) => {
+                const count = activeSubjectReligion
+                  ? filterStudentsForSubjectClass(students, c.classId, activeSubjectReligion).length
+                  : c.studentCount;
+                return (
+                  <option key={c.classId} value={c.classId}>
+                    {c.classId} ({count} Siswa{activeSubjectReligion ? ` ${activeSubjectReligion}` : ''})
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -437,6 +488,36 @@ export const GradingView: React.FC<{ initialTab?: 'per_date' | 'rekap' }> = ({ i
           )
         )}
       </div>
+
+      {/* Automatic Religion Filter Banner */}
+      {activeSubjectReligion && (
+        <div
+          className={`rounded-xl px-4 py-2.5 border text-xs flex items-center gap-2.5 ${
+            classStudents.length > 0
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <Sparkles
+            className={`w-4 h-4 shrink-0 ${
+              classStudents.length > 0 ? 'text-emerald-600' : 'text-amber-600'
+            }`}
+          />
+          <div>
+            <strong>Filter Otomatis {RELIGION_SUBJECT_LABEL[activeSubjectReligion]}:</strong>{' '}
+            {classStudents.length > 0 ? (
+              <span>
+                Menampilkan <strong>{classStudents.length} siswa</strong> beragama{' '}
+                <strong>{activeSubjectReligion}</strong> pada Kelas <strong>{selectedClass}</strong>.
+              </span>
+            ) : (
+              <span>
+                Belum ada siswa beragama <strong>{activeSubjectReligion}</strong> yang tercatat pada rombel ini. Lengkapi kolom <strong>Agama</strong> di Data Master Siswa agar daftar siswa muncul otomatis.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Success Notification */}
       {saveSuccess && (
