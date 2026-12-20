@@ -55,6 +55,7 @@ import {
   isWalasDailySession,
 } from '../utils/attendancePolicyHelper';
 import { getIndonesianDayFromDate } from '../utils/attendanceDeadlineHelper';
+import { detectSubjectReligion } from '../utils/religionHelper';
 
 interface ScheduleConflict {
   hasConflict: boolean;
@@ -120,8 +121,13 @@ interface SchoolContextType {
 
   schedules: ScheduleItem[];
   addSchedule: (item: Omit<ScheduleItem, 'id'>) => { success: boolean; conflict?: string };
+  addSchedulesBatch: (
+    items: Omit<ScheduleItem, 'id'>[],
+    options?: { replaceIds?: string[]; skipConflicts?: boolean }
+  ) => { added: number; skipped: number; conflicts: string[] };
   updateSchedule: (id: string, updates: Partial<ScheduleItem>) => { success: boolean; conflict?: string };
   deleteSchedule: (id: string) => void;
+  deleteSchedulesBatch: (ids: string[]) => number;
   deleteSchedulesByClass: (classId: string) => number;
   deleteAllSchedules: () => void;
   resetDefaultSchedules: () => void;
@@ -1557,34 +1563,64 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { added };
   };
 
-  // Schedule conflict checking
-  const checkScheduleConflict = (item: Omit<ScheduleItem, 'id'>, excludeId?: string): ScheduleConflict => {
-    for (const s of schedules) {
-      if (excludeId && s.id === excludeId) continue;
+  // Schedule conflict checking (with parallel religious education support: PAI + PAH + PAKP + PAKK)
+  const checkScheduleConflictAgainst = (
+    pool: ScheduleItem[],
+    item: Omit<ScheduleItem, 'id'>,
+    excludeIds?: Set<string>
+  ): ScheduleConflict => {
+    const itemRel = detectSubjectReligion(item.subjectCode, item.subjectName);
+    const itemClassNorm = (item.classId || '').trim().toUpperCase();
+    const itemTeacherNorm = (item.teacherCode || '').trim().toUpperCase();
+
+    for (const s of pool) {
+      if (excludeIds && excludeIds.has(s.id)) continue;
       if (s.day !== item.day) continue;
       if (s.semester !== item.semester || s.academicYear !== item.academicYear) continue;
 
-      // Check period overlap
       if (s.period === item.period) {
+        const existingRel = detectSubjectReligion(s.subjectCode, s.subjectName);
+        const existingClassNorm = (s.classId || '').trim().toUpperCase();
+        const existingTeacherNorm = (s.teacherCode || '').trim().toUpperCase();
+
         // 1. Same class already has a schedule in this period
-        if (s.classId === item.classId) {
-          return {
-            hasConflict: true,
-            conflictType: 'class_conflict',
-            message: `Bentrok: Kelas ${item.classId} pada hari ${item.day} Jam ke-${item.period} sudah diisi oleh Guru ${s.teacherName} (${s.subjectName}).`,
-          };
+        if (existingClassNorm === itemClassNorm) {
+          // Parallel religion lessons of DIFFERENT religions (e.g. PAI + PAKP + PAKK + PAH) are explicitly allowed!
+          const isParallelDifferentReligion =
+            Boolean(itemRel) && Boolean(existingRel) && itemRel !== existingRel;
+          if (!isParallelDifferentReligion) {
+            return {
+              hasConflict: true,
+              conflictType: 'class_conflict',
+              message: `Bentrok: Kelas ${item.classId} pada hari ${item.day} Jam ke-${item.period} sudah diisi oleh Guru ${s.teacherName} (${s.subjectName}).`,
+            };
+          }
         }
-        // 2. Same teacher cannot teach 2 classes simultaneously
-        if (s.teacherCode === item.teacherCode) {
-          return {
-            hasConflict: true,
-            conflictType: 'teacher_conflict',
-            message: `Bentrok: Guru ${item.teacherName} pada hari ${item.day} Jam ke-${item.period} sedang mengajar di Kelas ${s.classId}.`,
-          };
+
+        // 2. Same teacher cannot teach 2 classes simultaneously —
+        // EXCEPT minority religion teachers (Hindu/Kristen/Katolik/Buddha/Konghucu) who may
+        // legitimately teach students from 2+ classes in one combined religion room during the same period.
+        if (itemTeacherNorm && existingTeacherNorm === itemTeacherNorm) {
+          const isMinorityReligionCombinedSlot =
+            Boolean(itemRel) &&
+            itemRel !== 'Islam' &&
+            existingRel === itemRel &&
+            existingClassNorm !== itemClassNorm;
+          if (!isMinorityReligionCombinedSlot) {
+            return {
+              hasConflict: true,
+              conflictType: 'teacher_conflict',
+              message: `Bentrok: Guru ${item.teacherName} pada hari ${item.day} Jam ke-${item.period} sedang mengajar di Kelas ${s.classId}.`,
+            };
+          }
         }
       }
     }
     return { hasConflict: false };
+  };
+
+  const checkScheduleConflict = (item: Omit<ScheduleItem, 'id'>, excludeId?: string): ScheduleConflict => {
+    return checkScheduleConflictAgainst(schedules, item, excludeId ? new Set([excludeId]) : undefined);
   };
 
   const addSchedule = (item: Omit<ScheduleItem, 'id'>) => {
@@ -1605,6 +1641,60 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { success: true };
   };
 
+  const addSchedulesBatch = (
+    items: Omit<ScheduleItem, 'id'>[],
+    options?: { replaceIds?: string[]; skipConflicts?: boolean }
+  ): { added: number; skipped: number; conflicts: string[] } => {
+    const replaceSet = new Set(options?.replaceIds || []);
+    const basePool = replaceSet.size > 0
+      ? schedules.filter((s) => !replaceSet.has(s.id))
+      : [...schedules];
+
+    const workingPool: ScheduleItem[] = [...basePool];
+    const toAdd: ScheduleItem[] = [];
+    const conflicts: string[] = [];
+    let skipped = 0;
+
+    let maxNum = workingPool.reduce((max, s) => {
+      const m = /^SCH(\d+)$/i.exec(s.id);
+      return m ? Math.max(max, parseInt(m[1], 10)) : max;
+    }, workingPool.length);
+
+    items.forEach((raw) => {
+      const sanitizedItem = sanitizeScheduleItem({ ...raw, id: 'TEMP' });
+      const { id: _, ...cleaned } = sanitizedItem;
+      const conflict = checkScheduleConflictAgainst(workingPool, cleaned);
+      if (conflict.hasConflict) {
+        if (conflict.message) conflicts.push(conflict.message);
+        skipped++;
+        return;
+      }
+      maxNum++;
+      const created: ScheduleItem = {
+        ...cleaned,
+        id: `SCH${String(maxNum).padStart(4, '0')}`,
+      };
+      workingPool.push(created);
+      toAdd.push(created);
+    });
+
+    if (toAdd.length === 0 && conflicts.length > 0 && !options?.skipConflicts) {
+      return { added: 0, skipped, conflicts };
+    }
+
+    if (toAdd.length > 0 || replaceSet.size > 0) {
+      setSchedules(workingPool);
+      const summarySubject = toAdd[0]?.subjectName || 'Jadwal Khusus';
+      logAction(
+        replaceSet.size > 0 ? 'Perbarui Jadwal Khusus Agama' : 'Tambah Jadwal Khusus Agama',
+        'Master',
+        `Menyimpan ${toAdd.length} slot jam pelajaran (${summarySubject}).`
+      );
+    }
+
+    return { added: toAdd.length, skipped, conflicts };
+  };
+
   const updateSchedule = (id: string, updates: Partial<ScheduleItem>) => {
     const current = schedules.find((s) => s.id === id);
     if (!current) return { success: false, conflict: 'Jadwal tidak ditemukan' };
@@ -1621,6 +1711,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteSchedule = (id: string) => {
     setSchedules((prev) => prev.filter((s) => s.id !== id));
     logAction('Hapus Jadwal Pembelajaran', 'Master', `Menghapus jadwal ID ${id}`);
+  };
+
+  const deleteSchedulesBatch = (ids: string[]) => {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return 0;
+    const countBefore = schedules.length;
+    const remaining = schedules.filter((s) => !idSet.has(s.id));
+    const deletedCount = countBefore - remaining.length;
+    if (deletedCount > 0) {
+      setSchedules(remaining);
+      logAction('Hapus Sesi Jadwal', 'Master', `Menghapus ${deletedCount} slot jadwal pembelajaran.`);
+    }
+    return deletedCount;
   };
 
   const deleteSchedulesByClass = (classId: string) => {
@@ -1644,6 +1747,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const fresh = SchoolStorage.getFreshDefaultSchedules();
     setSchedules(fresh);
     SchoolStorage.saveSchedules(fresh);
+    scheduleCollectionSync('schedules', fresh, syncActor, { immediate: true, replaceAll: true });
     logAction('Reset Jadwal Default', 'Master', `Memulihkan jadwal pembelajaran standar (${fresh.length} sesi).`);
   };
 
@@ -3735,8 +3839,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         importSubjectsBatch,
         schedules,
         addSchedule,
+        addSchedulesBatch,
         updateSchedule,
         deleteSchedule,
+        deleteSchedulesBatch,
         deleteSchedulesByClass,
         deleteAllSchedules,
         resetDefaultSchedules,

@@ -36,6 +36,7 @@ import { PicketView } from './components/views/PicketView';
 import { TeacherJournalRecapView } from './components/views/TeacherJournalRecapView';
 import { AdminPrintCenterView } from './components/views/AdminPrintCenterView';
 import { AdminDataResetView } from './components/views/AdminDataResetView';
+import { AdminReligionScheduleView } from './components/views/AdminReligionScheduleView';
 import { PortalSelectionModal } from './components/common/PortalSelectionModal';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { NotificationManagerBanner } from './components/common/NotificationManagerBanner';
@@ -158,6 +159,7 @@ const MainLayout: React.FC = () => {
           : activeRole === 'admin_operator'
           ? 'Jadwal Pembelajaran Terpadu'
           : 'Jadwal Mengajar Saya',
+      admin_religion_schedule: 'Jadwal Khusus Mapel Agama (Hindu, Kristen & Katolik)',
       guru_schedule: 'Jadwal Mengajar Saya',
       piket: 'Jadwal Piket Guru & Jurnal Piket',
       rekap_jurnal_guru: 'Rekap Jurnal Pembelajaran Guru',
@@ -212,6 +214,7 @@ const MainLayout: React.FC = () => {
       subjects: 'Mata Pelajaran',
       import_excel: 'Import Excel',
       schedule: activeRole === 'kepala_sekolah' ? 'Jadwal Sekolah' : 'Jadwal Mengajar',
+      admin_religion_schedule: 'Jadwal Agama Khusus',
       guru_schedule: 'Jadwal Mengajar',
       piket: 'Jadwal Piket',
       rekap_jurnal_guru: 'Rekap Jurnal',
@@ -308,6 +311,11 @@ const MainLayout: React.FC = () => {
       case 'schedule':
       case 'guru_schedule':
         return <ScheduleView onNavigate={setCurrentMenu} />;
+      case 'admin_religion_schedule':
+        if (activeRole !== 'admin_operator') {
+          return renderDefaultDashboard();
+        }
+        return <AdminReligionScheduleView />;
       case 'piket':
         return <PicketView />;
       case 'rekap_jurnal_guru':

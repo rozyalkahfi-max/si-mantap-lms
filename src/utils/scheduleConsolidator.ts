@@ -33,95 +33,101 @@ export function consolidateScheduleItems(items: ScheduleItem[]): ConsolidatedSch
     const dayItems = dayGroups[day];
     if (!dayItems || dayItems.length === 0) return;
 
-    // Sort schedules of this day by period (asc), then by startTime
-    const sorted = [...dayItems].sort((a, b) => {
+    // Group first by (classId + subject + teacher) so parallel schedules at identical periods
+    // (e.g. Guru Agama teaching 7F & 7G simultaneously Jam 1-3) consolidate into clean multi-JP blocks
+    const groupMap = new Map<string, ScheduleItem[]>();
+    dayItems.forEach((item) => {
+      const clsKey = (item.classId || '').trim().toUpperCase();
+      const subKey = (item.subjectCode || item.subjectName || '').trim().toUpperCase();
+      const rawName = (item.teacherName || '').trim().toLowerCase();
+      const hasRealName =
+        Boolean(rawName) && !/^guru\s+g?\d+$/i.test(rawName) && !/^g\d+$/i.test(rawName);
+      const teacherKey = hasRealName
+        ? rawName
+        : (item.teacherCode || rawName || '').trim().toUpperCase();
+      const bucketKey = `${clsKey}::${subKey}::${teacherKey}`;
+      const arr = groupMap.get(bucketKey) || [];
+      arr.push(item);
+      groupMap.set(bucketKey, arr);
+    });
+
+    const dayConsolidated: ConsolidatedScheduleItem[] = [];
+
+    groupMap.forEach((bucket) => {
+      const sorted = [...bucket].sort((a, b) => {
+        const pDiff = (a.period || 1) - (b.period || 1);
+        if (pDiff !== 0) return pDiff;
+        return (a.startTime || '').localeCompare(b.startTime || '');
+      });
+
+      let current: ConsolidatedScheduleItem | null = null;
+
+      sorted.forEach((item) => {
+        const fallbackSlot = getLessonPeriodTime(day, item.period || 1);
+        const rawStart = (item.startTime || fallbackSlot.startTime || '07:00').trim().replace('.', ':');
+        const rawEnd = (item.endTime || fallbackSlot.endTime || '07:40').trim().replace('.', ':');
+        const itemStart = rawStart.length === 4 ? `0${rawStart}` : rawStart;
+        const itemEnd = rawEnd.length === 4 ? `0${rawEnd}` : rawEnd;
+
+        if (!current) {
+          current = {
+            ...item,
+            startTime: itemStart,
+            endTime: itemEnd,
+            timeDisplay: `${itemStart} - ${itemEnd}`,
+            allScheduleIds: [item.id],
+            periodDisplay: `Jam Ke-${item.period}`,
+            periodCount: 1,
+            rawPeriods: [item.period],
+          };
+          return;
+        }
+
+        const lastPeriod = current.rawPeriods[current.rawPeriods.length - 1];
+        const isSequentialPeriod = item.period === lastPeriod + 1;
+        const isAdjacentTime =
+          current.endTime.replace(/[:.]/g, '') === itemStart.replace(/[:.]/g, '');
+        const isContiguous =
+          isSequentialPeriod || isAdjacentTime || Math.abs(item.period - lastPeriod) <= 1;
+
+        if (isContiguous) {
+          current.allScheduleIds.push(item.id);
+          if (!current.rawPeriods.includes(item.period)) {
+            current.rawPeriods.push(item.period);
+          }
+          current.endTime = itemEnd;
+          current.timeDisplay = `${current.startTime} - ${itemEnd}`;
+          current.periodCount = current.rawPeriods.length;
+          const minP = Math.min(...current.rawPeriods);
+          const maxP = Math.max(...current.rawPeriods);
+          current.periodDisplay = minP === maxP ? `Jam Ke-${minP}` : `Jam Ke-${minP} s/d ${maxP}`;
+        } else {
+          dayConsolidated.push(current);
+          current = {
+            ...item,
+            startTime: itemStart,
+            endTime: itemEnd,
+            timeDisplay: `${itemStart} - ${itemEnd}`,
+            allScheduleIds: [item.id],
+            periodDisplay: `Jam Ke-${item.period}`,
+            periodCount: 1,
+            rawPeriods: [item.period],
+          };
+        }
+      });
+
+      if (current) {
+        dayConsolidated.push(current);
+      }
+    });
+
+    dayConsolidated.sort((a, b) => {
       const pDiff = (a.period || 1) - (b.period || 1);
       if (pDiff !== 0) return pDiff;
-      return (a.startTime || '').localeCompare(b.startTime || '');
+      return (a.classId || '').localeCompare(b.classId || '', undefined, { numeric: true });
     });
 
-    let current: ConsolidatedScheduleItem | null = null;
-
-    sorted.forEach((item) => {
-      const fallbackSlot = getLessonPeriodTime(day, item.period || 1);
-      const rawStart = (item.startTime || fallbackSlot.startTime || '07:00').trim().replace('.', ':');
-      const rawEnd = (item.endTime || fallbackSlot.endTime || '07:40').trim().replace('.', ':');
-      const itemStart = rawStart.length === 4 ? `0${rawStart}` : rawStart;
-      const itemEnd = rawEnd.length === 4 ? `0${rawEnd}` : rawEnd;
-
-      if (!current) {
-        current = {
-          ...item,
-          startTime: itemStart,
-          endTime: itemEnd,
-          timeDisplay: `${itemStart} - ${itemEnd}`,
-          allScheduleIds: [item.id],
-          periodDisplay: `Jam Ke-${item.period}`,
-          periodCount: 1,
-          rawPeriods: [item.period],
-        };
-        return;
-      }
-
-      // Determine if item can be merged into current contiguous block
-      const sameClass = current.classId.trim().toUpperCase() === item.classId.trim().toUpperCase();
-      const sameSubject =
-        current.subjectCode.trim().toUpperCase() === item.subjectCode.trim().toUpperCase() ||
-        current.subjectName.trim().toLowerCase() === item.subjectName.trim().toLowerCase();
-      const curName = (current.teacherName || '').trim().toLowerCase();
-      const itemName = (item.teacherName || '').trim().toLowerCase();
-      const bothNamed =
-        Boolean(curName && itemName) &&
-        !/^guru\s+g?\d+$/i.test(curName) &&
-        !/^guru\s+g?\d+$/i.test(itemName);
-      const sameTeacher = bothNamed
-        ? curName === itemName
-        : (current.teacherCode &&
-            item.teacherCode &&
-            current.teacherCode.trim().toUpperCase() === item.teacherCode.trim().toUpperCase()) ||
-          curName === itemName;
-
-      // Check temporal contiguity:
-      // 1) Period is directly sequential (e.g. 1 then 2)
-      const lastPeriod = current.rawPeriods[current.rawPeriods.length - 1];
-      const isSequentialPeriod = item.period === lastPeriod + 1;
-      
-      // 2) Adjacent or overlapping times (e.g. 10:10 matches 10:10 or 10.10)
-      const isAdjacentTime =
-        current.endTime.replace(/[:.]/g, '') === itemStart.replace(/[:.]/g, '');
-      
-      // 3) Both are same class & subject on same day without intervening different class
-      const isContiguous = sameClass && sameSubject && sameTeacher && (isSequentialPeriod || isAdjacentTime || Math.abs(item.period - lastPeriod) <= 1);
-
-      if (isContiguous) {
-        // Merge into current consolidated session
-        current.allScheduleIds.push(item.id);
-        current.rawPeriods.push(item.period);
-        current.endTime = itemEnd;
-        current.timeDisplay = `${current.startTime} - ${itemEnd}`;
-        current.periodCount += 1;
-        const minP = Math.min(...current.rawPeriods);
-        const maxP = Math.max(...current.rawPeriods);
-        current.periodDisplay = minP === maxP ? `Jam Ke-${minP}` : `Jam Ke-${minP} s/d ${maxP}`;
-      } else {
-        // Finalize previous block and start new
-        consolidated.push(current);
-        current = {
-          ...item,
-          startTime: itemStart,
-          endTime: itemEnd,
-          timeDisplay: `${itemStart} - ${itemEnd}`,
-          allScheduleIds: [item.id],
-          periodDisplay: `Jam Ke-${item.period}`,
-          periodCount: 1,
-          rawPeriods: [item.period],
-        };
-      }
-    });
-
-    if (current) {
-      consolidated.push(current);
-    }
+    consolidated.push(...dayConsolidated);
   });
 
   return consolidated;

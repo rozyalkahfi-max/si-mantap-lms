@@ -407,6 +407,16 @@ export const ScheduleView: React.FC<{ onNavigate?: (menuId: string) => void }> =
 
               {isAdmin && onNavigate && (
                 <button
+                  onClick={() => onNavigate('admin_religion_schedule')}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer shrink-0"
+                >
+                  <CalendarDays className="w-4 h-4 text-indigo-200" />
+                  <span>Jadwal Agama Khusus</span>
+                </button>
+              )}
+
+              {isAdmin && onNavigate && (
+                <button
                   onClick={() => onNavigate('import_excel')}
                   className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer shrink-0"
                 >

@@ -42,6 +42,7 @@ import {
   detectTeacherReligion,
   getEffectiveTeacherClassIds,
   filterStudentsForSubjectClass,
+  formatReligionClassLabel,
   RELIGION_SUBJECT_LABEL,
 } from '../../utils/religionHelper';
 
@@ -403,83 +404,90 @@ export const GuruDashboard: React.FC<{ onNavigate: (menuId: string) => void }> =
             }
 
             // Lesson slot (Jam Ke-1 .. 9 or 1 .. 7 on Jumat)
-            const matchedSch = daySchedules.find(
+            // Support multiple parallel sessions on the same period (e.g. Guru Agama teaching 7F & 7G simultaneously)
+            const matchedSchedules = daySchedules.filter(
               (s) =>
                 slot.periodNumber !== undefined &&
                 (s.period === slot.periodNumber || s.rawPeriods.includes(slot.periodNumber))
             );
 
-            if (matchedSch) {
-              const isSubmitted =
-                selectedDay === todayDayName &&
-                attendanceSessions.some(
-                  (ses) =>
-                    ses.date === todayDateStr &&
-                    (ses.scheduleId === matchedSch.id ||
-                      matchedSch.allScheduleIds.includes(ses.scheduleId) ||
-                      (ses.classId === matchedSch.classId &&
-                        ses.subjectCode === matchedSch.subjectCode &&
-                        ses.period === matchedSch.period))
-                );
-
+            if (matchedSchedules.length > 0) {
               return (
-                <div
-                  key={slot.id}
-                  className="p-3.5 rounded-xl border border-blue-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-24 sm:w-28 shrink-0 px-2.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-center">
-                      <span className="block text-[11px] font-bold">{slot.displayLabel}</span>
-                      <span className="block text-[10px] font-mono text-blue-700 mt-0.5">{slot.pukul}</span>
-                    </div>
+                <React.Fragment key={slot.id}>
+                  {matchedSchedules.map((matchedSch) => {
+                    const isSubmitted =
+                      selectedDay === todayDayName &&
+                      attendanceSessions.some(
+                        (ses) =>
+                          ses.date === todayDateStr &&
+                          (ses.scheduleId === matchedSch.id ||
+                            matchedSch.allScheduleIds.includes(ses.scheduleId) ||
+                            (ses.classId === matchedSch.classId &&
+                              ses.subjectCode === matchedSch.subjectCode &&
+                              ses.period === matchedSch.period))
+                      );
 
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded bg-blue-700 text-white font-mono font-bold text-[11px]">
-                          Kelas {matchedSch.classId}
-                        </span>
-                        <span className="font-bold text-slate-900 text-sm">{matchedSch.subjectName}</span>
-                        {matchedSch.periodCount > 1 && (
-                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
-                            {matchedSch.periodDisplay} ({matchedSch.periodCount} JP)
-                          </span>
-                        )}
-                        {picketShift && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
-                            <Shield className="w-3 h-3" />
-                            <span>Piket</span>
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-slate-500 text-[11px] mt-1">
-                        Kode Mapel: <strong className="font-mono text-slate-700">{matchedSch.subjectCode}</strong> · Pengajar: {matchedSch.teacherName}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isSubmitted ? (
-                      <span className="flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg font-semibold text-xs">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>Presensi Selesai</span>
-                      </span>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          try {
-                            sessionStorage.setItem('SIMANTAP_targetScheduleId', matchedSch.id);
-                            sessionStorage.setItem('SIMANTAP_targetDate', todayDateStr);
-                          } catch {}
-                          onNavigate('attendance');
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                    return (
+                      <div
+                        key={`${slot.id}_${matchedSch.id}`}
+                        className="p-3.5 rounded-xl border border-blue-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                       >
-                        <CheckSquare className="w-3.5 h-3.5" />
-                        <span>Buka Presensi</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-24 sm:w-28 shrink-0 px-2.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-center">
+                            <span className="block text-[11px] font-bold">{slot.displayLabel}</span>
+                            <span className="block text-[10px] font-mono text-blue-700 mt-0.5">{slot.pukul}</span>
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-blue-700 text-white font-mono font-bold text-[11px]">
+                                {formatReligionClassLabel(matchedSch.classId)}
+                              </span>
+                              <span className="font-bold text-slate-900 text-sm">{matchedSch.subjectName}</span>
+                              {matchedSch.periodCount > 1 && (
+                                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                                  {matchedSch.periodDisplay} ({matchedSch.periodCount} JP)
+                                </span>
+                              )}
+                              {picketShift && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                  <Shield className="w-3 h-3" />
+                                  <span>Piket</span>
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-slate-500 text-[11px] mt-1">
+                              Kode Mapel: <strong className="font-mono text-slate-700">{matchedSch.subjectCode}</strong> · Pengajar: {matchedSch.teacherName}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isSubmitted ? (
+                            <span className="flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg font-semibold text-xs">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                              <span>Presensi Selesai</span>
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                try {
+                                  sessionStorage.setItem('SIMANTAP_targetScheduleId', matchedSch.id);
+                                  sessionStorage.setItem('SIMANTAP_targetDate', todayDateStr);
+                                } catch {}
+                                onNavigate('attendance');
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                            >
+                              <CheckSquare className="w-3.5 h-3.5" />
+                              <span>Buka Presensi</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
               );
             }
 

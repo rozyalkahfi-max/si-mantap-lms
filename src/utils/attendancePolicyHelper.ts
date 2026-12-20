@@ -446,19 +446,66 @@ export function resolveClassDailyAttendance(
     effectiveSlot
   );
 
+  // Cache homeroom lookups for combined/cross-class sessions (e.g. Agama Hindu KELAS 7 / KELAS 8)
+  const walasByClassCache = new Map<string, AttendanceSession | undefined>();
+  const alpaByClassCache = new Map<string, Record<string, Period1AlpaMeta>>();
+  const cleanScheduleClass = (classId || '').trim().toUpperCase();
+  walasByClassCache.set(cleanScheduleClass, activeWalas);
+  alpaByClassCache.set(cleanScheduleClass, period1AlpaMap);
+
+  const getWalasForClass = (cid: string): AttendanceSession | undefined => {
+    const key = (cid || '').trim().toUpperCase();
+    if (!key) return activeWalas;
+    if (walasByClassCache.has(key)) return walasByClassCache.get(key);
+    const direct = findWalasDailySession(attendanceSessions, key, dateISO, effectiveSlot);
+    const fallback =
+      effectiveSlot === 'jumat_sesi_2' && !direct
+        ? findWalasDailySession(attendanceSessions, key, dateISO, 'jumat_sesi_1')
+        : undefined;
+    const found = direct || fallback;
+    walasByClassCache.set(key, found);
+    return found;
+  };
+
+  const getAlpaMapForClass = (cid: string): Record<string, Period1AlpaMeta> => {
+    const key = (cid || '').trim().toUpperCase();
+    if (!key) return period1AlpaMap;
+    if (alpaByClassCache.has(key)) return alpaByClassCache.get(key)!;
+    const found = findPeriod1AlpaMapForClassDate(attendanceSessions, key, dateISO, effectiveSlot);
+    alpaByClassCache.set(key, found);
+    return found;
+  };
+
   const byStudentId: Record<string, ResolvedStudentAttendance> = {};
+  let anyAuthoritative = Boolean(activeWalas) || Object.keys(period1AlpaMap).length > 0;
 
   classStudents.forEach((st) => {
-    const walasStatus = activeWalas?.records?.[st.id];
-    const walasNote = activeWalas?.walasNotes?.[st.id] || activeWalas?.studentNotes?.[st.id];
-    const p1Alpa = period1AlpaMap[st.id];
+    const studentHomeroom = (st.classId || classId || '').trim().toUpperCase();
+    const studentWalas =
+      studentHomeroom && studentHomeroom !== cleanScheduleClass
+        ? getWalasForClass(studentHomeroom) || activeWalas
+        : activeWalas;
+    const studentAlpaMap =
+      studentHomeroom && studentHomeroom !== cleanScheduleClass
+        ? getAlpaMapForClass(studentHomeroom)
+        : period1AlpaMap;
+
+    if (studentWalas || Object.keys(studentAlpaMap).length > 0) {
+      anyAuthoritative = true;
+    }
+
+    const walasStatus = studentWalas?.records?.[st.id];
+    const walasNote = studentWalas?.walasNotes?.[st.id] || studentWalas?.studentNotes?.[st.id];
+    const p1Alpa = studentAlpaMap[st.id] || period1AlpaMap[st.id];
+    const homeroomSuffix =
+      studentHomeroom && studentHomeroom !== cleanScheduleClass ? ` ${studentHomeroom}` : '';
 
     // 1. Wali Kelas Sakit / Izin always takes highest priority and is locked from Guru Mapel override
     if (walasStatus === 'Sakit' || walasStatus === 'Izin') {
       byStudentId[st.id] = {
         status: walasStatus,
         source: 'walas_sakit_izin',
-        sourceLabel: `${walasStatus} (Input Wali Kelas)`,
+        sourceLabel: `${walasStatus} (Input Wali Kelas${homeroomSuffix})`,
         isLockedByWalas: true,
         walasNote,
       };
@@ -484,7 +531,7 @@ export function resolveClassDailyAttendance(
       byStudentId[st.id] = {
         status: 'Alpa',
         source: 'walas_alpa',
-        sourceLabel: 'Tanpa Keterangan (Input Wali Kelas)',
+        sourceLabel: `Tanpa Keterangan (Input Wali Kelas${homeroomSuffix})`,
         isLockedByWalas: false,
         walasNote,
       };
@@ -496,7 +543,7 @@ export function resolveClassDailyAttendance(
       byStudentId[st.id] = {
         status: 'Hadir',
         source: 'walas_hadir',
-        sourceLabel: 'Hadir (Data Wali Kelas)',
+        sourceLabel: `Hadir (Data Wali Kelas${homeroomSuffix})`,
         isLockedByWalas: false,
         walasNote,
       };
@@ -512,14 +559,11 @@ export function resolveClassDailyAttendance(
     };
   });
 
-  const hasAuthoritativeRecord =
-    Boolean(activeWalas) || Object.keys(period1AlpaMap).length > 0;
-
   return {
     walasSession,
     fallbackMorningWalasSession,
     byStudentId,
-    hasAuthoritativeRecord,
+    hasAuthoritativeRecord: anyAuthoritative,
   };
 }
 

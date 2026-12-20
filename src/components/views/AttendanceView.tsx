@@ -46,6 +46,7 @@ import {
   detectSubjectReligion,
   getEffectiveTeacherClassIds,
   filterStudentsForSubjectClass,
+  isClassCoveredBySchedules,
   resolveReligionTeacherSubject,
   RELIGION_SUBJECT_LABEL,
 } from '../../utils/religionHelper';
@@ -142,7 +143,6 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
         classes,
       });
 
-      const existingClassSet = new Set(baseSchedules.map((s) => s.classId.trim().toUpperCase()));
       const resolvedSub = resolveReligionTeacherSubject(
         subjects,
         teacherReligion,
@@ -153,7 +153,7 @@ export const AttendanceView: React.FC<{ initialTab?: 'input' | 'recap' }> = ({ i
       ) as ConsolidatedScheduleItem['day'];
 
       const autoSlots: ConsolidatedScheduleItem[] = effectiveClassIds
-        .filter((cid) => !existingClassSet.has(cid.trim().toUpperCase()))
+        .filter((cid) => !isClassCoveredBySchedules(cid, scheduledClassIds))
         .map((cid) => {
           const autoId = `AUTO_REL_${teacherReligion.toUpperCase()}_${cid}`;
           return {

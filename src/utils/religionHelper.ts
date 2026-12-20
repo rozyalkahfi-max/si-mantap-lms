@@ -390,3 +390,77 @@ export function getReligionBadgeClasses(religion?: StudentReligion): string {
       return 'bg-slate-100 text-slate-500 border-slate-200';
   }
 }
+
+/**
+ * Checks whether a homeroom classId (e.g. "8C") is already covered by a list of scheduled classIds
+ * (either exact match "8C", grade-level grouped match "KELAS 8" / "8", or school-wide "SEMUA"/"ALL").
+ */
+export function isClassCoveredBySchedules(
+  homeroomClassId: string,
+  scheduledClassIds: string[]
+): boolean {
+  const target = (homeroomClassId || '').trim().toUpperCase();
+  if (!target || scheduledClassIds.length === 0) return false;
+  const targetGrade = target.charAt(0);
+
+  return scheduledClassIds.some((raw) => {
+    const cid = (raw || '').trim().toUpperCase();
+    if (!cid) return false;
+    if (cid === target) return true;
+    if (cid === 'ALL' || cid === 'SEMUA' || cid === 'KELAS 7-9') return true;
+    const groupedGrade = extractGradeFromGroupedClassId(cid);
+    if (groupedGrade && groupedGrade === targetGrade) return true;
+    return false;
+  });
+}
+
+/**
+ * Formats any schedule classId (homeroom "9G" or grouped "KELAS 8" / "SEMUA") into a clean display label
+ * without duplicating the word "Kelas".
+ */
+export function formatReligionClassLabel(classId: string): string {
+  const clean = (classId || '').trim().toUpperCase();
+  if (!clean) return '-';
+  if (clean === 'ALL' || clean === 'SEMUA' || clean === 'KELAS 7-9') {
+    return 'Semua Kelas (7–9)';
+  }
+  const groupedGrade = extractGradeFromGroupedClassId(clean);
+  if (groupedGrade) {
+    return `Kelas ${groupedGrade} (Gabungan)`;
+  }
+  if (clean.startsWith('KELAS ')) {
+    return `Kelas ${clean.slice(6).trim()}`;
+  }
+  return `Kelas ${clean}`;
+}
+
+/**
+ * Finds existing Pendidikan Agama Islam (PAI) schedule slots matching a target homeroom or grouped grade
+ * so Hindu / Kristen / Katolik schedules can mirror PAI hours directly.
+ */
+export function findMatchingPaiSchedules(
+  schedules: ScheduleItem[],
+  targetClassId: string,
+  day?: string
+): ScheduleItem[] {
+  const cleanTarget = (targetClassId || '').trim().toUpperCase();
+  const cleanDay = (day || '').trim().toLowerCase();
+  const groupedGrade = extractGradeFromGroupedClassId(cleanTarget);
+
+  return schedules
+    .filter((s) => {
+      if (detectSubjectReligion(s.subjectCode, s.subjectName) !== 'Islam') return false;
+      if (cleanDay && (s.day || '').trim().toLowerCase() !== cleanDay) return false;
+
+      const sClass = (s.classId || '').trim().toUpperCase();
+      if (!cleanTarget || cleanTarget === 'ALL' || cleanTarget === 'SEMUA' || cleanTarget === 'KELAS 7-9') {
+        return true;
+      }
+      if (groupedGrade) {
+        return sClass.startsWith(groupedGrade);
+      }
+      return sClass === cleanTarget;
+    })
+    .sort((a, b) => (a.period || 1) - (b.period || 1) || a.classId.localeCompare(b.classId));
+}
+

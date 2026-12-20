@@ -32,6 +32,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
 import { UserRole } from '../../types';
 import { getTeacherPicketSchedules, getIndonesianDayName } from '../../utils/teacherScheduleHelper';
+import { detectSubjectReligion } from '../../utils/religionHelper';
 
 interface SidebarProps {
   currentMenu: string;
@@ -67,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     teachers,
     classes,
     subjects,
+    schedules,
     getBKAssignedStudents,
     picketSchedules,
     picketJournals,
@@ -77,6 +79,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     violations,
     counselingRecords,
   } = useSchool();
+
+  const specialReligionSlotCount = schedules.filter((s) => {
+    const rel = detectSubjectReligion(s.subjectCode, s.subjectName);
+    return rel === 'Hindu' || rel === 'Kristen' || rel === 'Katolik';
+  }).length;
 
   const totalOperationalSubmissions =
     attendanceSessions.length +
@@ -137,6 +144,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               { id: 'admin_bk_assignment', label: 'Pembagian Siswa BK', icon: ShieldAlert, badge: 'Khusus BK', badgeColor: 'bg-emerald-600 text-white' },
               { id: 'import_excel', label: 'Import Excel Massal', icon: FileSpreadsheet },
               { id: 'schedule', label: 'Jadwal Pembelajaran', icon: CalendarDays },
+              {
+                id: 'admin_religion_schedule',
+                label: 'Jadwal Agama Khusus',
+                icon: Sparkles,
+                badge: specialReligionSlotCount > 0 ? `${specialReligionSlotCount} JP` : 'Baru',
+                badgeColor: 'bg-indigo-600 text-white font-bold',
+              },
               {
                 id: 'piket',
                 label: 'Jadwal Piket Guru',
